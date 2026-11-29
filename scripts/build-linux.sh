@@ -73,12 +73,9 @@ if [ -z "$version" ]; then
 fi
 [ -n "$version" ] || die "cannot read the version from gui/Cargo.toml; pass --version"
 
-# gui/Cargo.toml depends on ../../myware-ui by path, as the Windows build does.
-# A checkout has no sibling, so say that up front instead of letting cargo
-# fail with a manifest error.
+# gui/Cargo.toml pulls myware-ui as a pinned git dependency, so a plain cargo
+# fetch resolves it and no sibling checkout is needed.
 if [ "$skip_build" -eq 0 ]; then
-    [ -d "$root/../myware-ui/crates/myware-ui" ] || \
-        die "myware-ui is not checked out beside this repo (expected $root/../myware-ui); clone it, or pass --skip-build with --bin-dir"
     command -v cargo >/dev/null 2>&1 || die "cargo was not found"
 
     if [ -n "$licence_key" ] && [ -z "${licence_key//[[:space:]]/}" ]; then

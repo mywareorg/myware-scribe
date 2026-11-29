@@ -20,9 +20,10 @@ pro = ["myware-scribe-core/pro"]
 [dependencies]
 myware-briefing = { path = "../briefing" }
 myware-scribe-core = { path = "../core" }
-# Shared design tokens and UI vocabulary. During co-development this is a path
-# dependency; it becomes a pinned git dependency once the API settles.
-myware-ui = { path = "../../myware-ui/crates/myware-ui", features = ["serde"] }
+# Shared design tokens and UI vocabulary. Pinned git dependency so a clean
+# clone of this repository builds without a sibling checkout. Bump the rev
+# deliberately; it is part of the release inputs.
+myware-ui = { git = "https://gitlab.com/mywareorg/myware-ui", rev = "64d50501fc6b93da25869275d054205558155fcf", features = ["serde"] }
 iced = { version = "0.13", features = ["tokio", "advanced", "canvas", "image-without-codecs"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 rfd = "0.15"
