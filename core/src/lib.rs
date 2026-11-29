@@ -19,6 +19,7 @@ pub mod pipeline;
 pub mod playback;
 pub mod report;
 pub mod sidecar;
+pub mod update;
 pub mod versions;
 pub mod vocabulary;
 

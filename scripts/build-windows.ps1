@@ -2,7 +2,8 @@
 <#
 .SYNOPSIS
 Build MyWare Scribe for Windows, stage a release folder, and optionally zip it
-or package it as an MSIX for the Microsoft Store.
+or package it as an MSIX. Use -Sideload for the self-signed package on the
+download page; the Microsoft Store package is a different build.
 
 .DESCRIPTION
 Enters the Visual Studio developer environment (so cl.exe, rc.exe, the Windows
@@ -10,12 +11,17 @@ SDK, and CMake are on PATH), builds the release binary, stages the sherpa-onnx
 and Visual C++ runtime DLLs beside it, stages deploy.bat/undeploy.bat/README/LICENSE
 plus the sample audio, and writes a zip with a SHA-256 checksum.
 
-With -Msix the staged binary is also packed into an MSIX: the manifest is
-rendered from packaging/AppxManifest.xml.template and packaging/identity.json,
-and only the executable plus its two runtime DLLs are included. deploy.bat, the
-sample audio and the models stay out; the Store build downloads models on
-first run. Pass -BundleModels to pack the models in anyway: that makes the
-package several hundred megabytes larger, and every update re-ships them.
+The portable zip is written as dist\scribe-windows-x64.zip with its .sha256
+sidecar. With -Msix the staged binary is also packed into an MSIX: the manifest
+is rendered from packaging/AppxManifest.xml.template and packaging/identity.json,
+and only the executable plus its runtime DLLs are included. Pass -Sideload for
+the download-page package: it uses packaging/identity.sideload.json and must be
+signed with a self-signed certificate. -Release refuses to build without
+MYWARE_SCRIBE_LICENCE_PUBKEY, so a release always names the key it bakes
+instead of falling back to the committed default. deploy.bat, the sample audio
+and the models stay out; the app downloads models on first run. Pass
+-BundleModels to pack the models in anyway: that makes the package several
+hundred megabytes larger, and every update re-ships them.
 
 The app loads sherpa-onnx and ONNX Runtime from the shipped DLLs at runtime, so
 only whisper.cpp is compiled locally. Tests run in release mode because the
@@ -41,9 +47,19 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build-windows.ps1
 .\scripts\build-windows.ps1 -SkipTests -Msix -Sign -CertificatePath C:\keys\myware-test.pfx -CertificatePassword hunter2
 
 .EXAMPLE
+# The artefact on the download page: sideload identity, self-signed, no models.
+# Emits dist\scribe-windows-x64.msix (and the zip unless -NoZip).
+.\scripts\build-windows.ps1 -SkipTests -Release -Sideload -Sign `
+    -CertificatePath C:\keys\myware-test.pfx -CertificatePassword myware-test
+
+.EXAMPLE
+# The portable zip: dist\scribe-windows-x64.zip, models left out.
+.\scripts\build-windows.ps1 -SkipTests -Release
+
+.EXAMPLE
 # The always-Pro edition for direct download: Pro is compiled in, so the app
 # needs no Store listing or purchase. Never publish this to the Store.
-.\scripts\build-windows.ps1 -SkipTests -Gpu -Unlocked -BundleModels
+.\scripts\build-windows.ps1 -SkipTests -Gpu -Unlocked
 
 .EXAMPLE
 # Iterate on the step a Vulkan build usually fails in, without compiling.
@@ -67,7 +83,14 @@ param(
     [switch]$Diagnose,
     [switch]$Clean,
     [switch]$NoZip,
+    # Retained for callers from when models were bundled by default. Models are
+    # now opt-in with -BundleModels, so this is a no-op.
     [switch]$SkipModels,
+    # A published artefact. Refuses to build without
+    # MYWARE_SCRIBE_LICENCE_PUBKEY, so the build names the key it bakes rather
+    # than silently taking the committed default and shipping a stale one after
+    # a rotation. Use it for the zip and the sideload MSIX.
+    [switch]$Release,
     # Pack the models into the MSIX. Off by default: the Store build fetches
     # them once on first run, which keeps the package and its updates small.
     [switch]$BundleModels,
@@ -77,9 +100,23 @@ param(
     # Microsoft Store packaging. Off by default so the portable zip build is
     # unchanged.
     [switch]$Msix,
+    # Sideload packaging: the self-signed MSIX on the download page, using
+    # packaging/identity.sideload.json. Implies -Msix. It is not the Store
+    # package and must not be submitted there.
+    [switch]$Sideload,
     # Identity to render into the manifest. Defaults to
-    # packaging/identity.json.
+    # packaging/identity.json, or packaging/identity.sideload.json with
+    # -Sideload.
     [string]$IdentityPath,
+    # Public key baked into the binary at compile time. core/src/license.rs
+    # reads MYWARE_SCRIBE_LICENCE_PUBKEY with option_env! and falls back to the
+    # committed default, so it must be set before cargo runs to override that.
+    # Prefer the environment variable; this is for scripts.
+    [string]$LicencePubkey,
+    # With -Sideload, accept the committed default licence key instead of
+    # refusing. For a local smoke test only: the result verifies documents
+    # signed by the committed key and by nothing else.
+    [switch]$AllowUnkeyed,
     # Sign the MSIX with a code-signing certificate. Required before
     # Add-AppxPackage or the certification kit will accept the package.
     [switch]$Sign,
@@ -234,8 +271,8 @@ if ($cpuExplicit) {
 } else {
     Write-Step "Building the CPU-only backend (pass -Gpu for the Vulkan build)"
 }
-if ($useGpu -and $Msix) {
-    Write-Step "Packaging for the Store with Vulkan; machines without a Vulkan driver fall back to the CPU"
+if ($useGpu -and ($Msix -or $Sideload)) {
+    Write-Step "Packaging with Vulkan; machines without a Vulkan driver fall back to the CPU"
 }
 $featureArgs = if ($useGpu -or $Unlocked) {
     $features = @()
@@ -449,6 +486,43 @@ function Invoke-Wack {
 $scriptDir = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }
 $root = Split-Path -Parent $scriptDir
 
+# The sideload package is the one buyers install from the download page. It is
+# signed with a self-signed certificate and asks for a key, so the key must be
+# baked in or Unlock Pro cannot verify anything.
+if ($Sideload) { $Msix = $true }
+if ($Sideload -and -not $CertificatePath) {
+    throw "-Sideload needs -Sign -CertificatePath: an unsigned MSIX cannot be installed, and this is the download-page package. Create one with .\scripts\make-test-cert.ps1."
+}
+if ($LicencePubkey) { $env:MYWARE_SCRIBE_LICENCE_PUBKEY = $LicencePubkey }
+$licenceKey = $env:MYWARE_SCRIBE_LICENCE_PUBKEY
+# The key core/src/license.rs falls back to when the variable is unset. Named
+# here only so the messages can print which key is baked; the constant in the
+# binary is the authority.
+$licenceDefaultKey = "11a1ac6317afb8a5fbb53d47933a24b7dac94138b9b76b662ddfd479d6040cb6"
+if ($licenceKey -and -not $licenceKey.Trim()) {
+    # Set-but-blank is a mistake, not a request for the default: baking it
+    # would produce a binary that verifies nothing. core/src/license.rs refuses
+    # the same value with a const panic.
+    throw "MYWARE_SCRIBE_LICENCE_PUBKEY is set but blank; unset it to use the committed default, or set it to the hex public key."
+}
+if ($licenceKey -and $licenceKey -cnotmatch '\A[0-9a-fA-F]{64}\z') {
+    # Anchored with \A and \z: PowerShell's `$` also matches before a trailing
+    # newline, so `^..$` would let a stray newline through.
+    throw "MYWARE_SCRIBE_LICENCE_PUBKEY is not 64 hex characters (a 32-byte Ed25519 public key); it starts with $($licenceKey.Substring(0, [Math]::Min(8, $licenceKey.Length)))."
+}
+$licenceKeyPrefix = if ($licenceKey -and $licenceKey.Length -ge 8) { $licenceKey.Substring(0, 8) } else { $licenceKey }
+$licenceDefaultPrefix = $licenceDefaultKey.Substring(0, 8)
+if ($licenceKey) {
+    Write-Step "Baking MYWARE_SCRIBE_LICENCE_PUBKEY from the environment ($licenceKeyPrefix...)"
+} elseif (($Sideload -or $Release) -and -not $AllowUnkeyed) {
+    throw "-Sideload/-Release needs MYWARE_SCRIBE_LICENCE_PUBKEY (or -LicencePubkey). Without it the build bakes the committed default key ($licenceDefaultPrefix...), which is only right if that key is current: a rotated key would be signed for but not verified. Set the variable, or pass -AllowUnkeyed to accept the committed default for a local smoke test."
+} else {
+    Write-Step "Baking the committed default licence public key ($licenceDefaultPrefix...); MYWARE_SCRIBE_LICENCE_PUBKEY is not set"
+}
+if ($Unlocked -and $Sideload) {
+    throw "-Unlocked and -Sideload cannot be combined: the always-Pro edition has nothing to unlock."
+}
+
 # The Windows VM cannot copy out of its console, so keep a transcript that the
 # failure file can quote and that can be pushed when a run goes wrong.
 $transcriptPath = Join-Path $root "build-console.txt"
@@ -639,6 +713,19 @@ try {
     }
     Assert-DllCrtArtifact -Binary $binary
 
+    # The message above says which key was asked for; this proves which key is
+    # in the binary. A cargo run that ignored the variable, or an exe left over
+    # from a keyless build, would otherwise ship a Pro gate that cannot verify.
+    $bakedKey = if ($licenceKey) { $licenceKey } else { $licenceDefaultKey }
+    $bakedPrefix = $bakedKey.Substring(0, 8)
+    # Latin-1 maps every byte to one char, so a plain substring test is an
+    # exact byte search without decoding the image as text.
+    $image = [System.Text.Encoding]::GetEncoding(28591).GetString([System.IO.File]::ReadAllBytes($binary))
+    if (-not $image.Contains($bakedKey)) {
+        throw "$binary does not contain the licence public key ($bakedPrefix...); it was not baked into the binary. Rebuild with -Clean."
+    }
+    Write-Step "Verified the licence public key ($bakedPrefix...) is in the binary"
+
     # The C++ runtime DLLs are staged below; sherpa-onnx/ONNX Runtime are
     # loaded through libloading, so no load-time dependency is missing.
 
@@ -649,11 +736,28 @@ try {
     }
     New-Item -ItemType Directory -Path $outRoot -Force | Out-Null
 
-    $name = "myware-scribe-$releaseVersion-windows-x64"
-    # A Pro build must not be mistakable for the Store package: same code, but the
-    # tier is compiled in, so the artefact says so.
-    if ($Unlocked) { $name = "$name-pro" }
-    $stage = Join-Path $outRoot $name
+    # The publish names are the contract with download.astro and the store's
+    # releases.ts: no version and no suffix, character for character. The
+    # version stays inside the archive, in the staged folder's name; the app
+    # reports it from its own manifest.
+    #
+    # Only the sideload path may emit the publish name. A Microsoft Store
+    # identity build gets "-store" in the file name so it can never overwrite
+    # or be uploaded as the download-page package.
+    # -Sign/-Wack/-CertificatePath also pack a package, so they count when
+    # deciding whether this is the Store identity or the download-page one.
+    $packingMsix = $Msix -or $Sign -or $Wack -or [bool]$CertificatePath
+    $artifactName = if ($packingMsix -and -not $Sideload) {
+        "myware-scribe-$releaseVersion-windows-x64-store"
+    } else {
+        "scribe-windows-x64"
+    }
+    # A Pro build must not be mistakable for the published package: same code,
+    # but the tier is compiled in, so the artefact says so. It is deliberately
+    # not one of the publish names.
+    if ($Unlocked) { $artifactName = "scribe-windows-x64-pro" }
+    $stageName = "myware-scribe-$releaseVersion-windows-x64"
+    $stage = Join-Path $outRoot $stageName
     if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
     New-Item -ItemType Directory -Path $stage -Force | Out-Null
 
@@ -709,10 +813,10 @@ try {
         Copy-Item $sample (Join-Path $stage "sample-short.mp3")
     }
 
-    # The zip is a portable artifact and carries the models. The MSIX does not,
-    # unless -BundleModels is passed: the Store build downloads them on first
-    # run, which keeps the package and its updates small.
-    if (-not $SkipModels) {
+    # The model set is ~1.95 GB and deliberately external: the app fetches it
+    # on first run from models.lock.json. Bundling is opt-in, for an offline
+    # install only, so no published artefact grows by a gigabyte by accident.
+    if ($BundleModels) {
         Write-Step "Staging bundled models (models.lock.json)"
         try {
             & (Join-Path $PSScriptRoot "fetch-models.ps1") -Dest (Join-Path $stage "models")
@@ -738,7 +842,7 @@ try {
         }
     }
 
-    $zip = Join-Path $outRoot "$name.zip"
+    $zip = Join-Path $outRoot "$artifactName.zip"
     if (-not $NoZip) {
         Write-Step "Writing $zip"
         if (Test-Path $zip) { Remove-Item $zip -Force }
@@ -755,22 +859,28 @@ try {
             } else {
                 Join-Path $root $IdentityPath
             }
+        } elseif ($Sideload) {
+            Join-Path $root "packaging\identity.sideload.json"
         } else {
             Join-Path $root "packaging\identity.json"
+        }
+
+        if (-not $Sideload) {
+            Write-Warn "Building with the Microsoft Store identity (packaging\identity.json). This is not the download-page package; use -Sideload for scribe-windows-x64.msix."
         }
 
         # Packing runs in its own process. Windows PowerShell 5.1 fails to bind
         # the in-script helper here with a spurious SwitchParameter error, while
         # the identical call works from a fresh runspace.
         $packer = Join-Path $PSScriptRoot "make-msix.ps1"
-        $msixPath = Join-Path $outRoot "$name.msix"
+        $msixPath = Join-Path $outRoot "$artifactName.msix"
         if (Test-Path $msixPath) { Remove-Item $msixPath -Force }
         $packArgs = @(
             "-NoProfile", "-ExecutionPolicy", "Bypass",
             "-File", $packer,
             "-Stage", $stage,
             "-OutDir", $outRoot,
-            "-Name", $name,
+            "-Name", $artifactName,
             "-Version", $releaseVersion,
             "-IdentityPath", $identityFile
         )
@@ -791,14 +901,34 @@ try {
                 Join-Path $root $CertificatePath
             }
             Invoke-MsixSigning -Msix $msixPath -Certificate $certificate -Password $CertificatePassword
+
+            if ($Sideload) {
+                # A package whose Publisher does not match the signing
+                # certificate's subject installs nowhere, with an error that
+                # names neither. Catch it here, on the release machine.
+                $identityPublisher = (Get-Content -Path $identityFile -Raw | ConvertFrom-Json).publisher
+                $signer = (Get-AuthenticodeSignature -FilePath $msixPath).SignerCertificate
+                if (-not $signer) {
+                    throw "The package is not signed; signtool returned no signer certificate."
+                }
+                if ($signer.Subject -ne $identityPublisher) {
+                    throw "The signing certificate subject '$($signer.Subject)' does not match the manifest Publisher '$identityPublisher'. Windows would refuse the package with 0x800B0109; recreate the certificate from packaging\identity.sideload.json."
+                }
+            }
         }
 
         if ($Wack) {
             if (-not $CertificatePath) {
                 throw "-Wack needs a signed package; pass -Sign -CertificatePath as well"
             }
-            Invoke-Wack -Msix $msixPath -ReportPath (Join-Path $outRoot "$name-wack.xml")
+            Invoke-Wack -Msix $msixPath -ReportPath (Join-Path $outRoot "$artifactName-wack.xml")
         }
+
+        # make-msix.ps1 writes the sidecar before the package is signed, which
+        # describes the wrong bytes once signtool has touched it. The sidecar
+        # published beside the download must describe the file that is served.
+        $hash = (Get-FileHash $msixPath -Algorithm SHA256).Hash.ToLowerInvariant()
+        "$hash  $(Split-Path $msixPath -Leaf)" | Set-Content "$msixPath.sha256" -Encoding ASCII
     }
 
     Write-Host ""
@@ -807,6 +937,8 @@ try {
     Write-Host "  Stage:  $stage"
     if (-not $NoZip) { Write-Host "  Zip:    $zip" }
     if ($msixPath) { Write-Host "  MSIX:   $msixPath" }
+    if (-not $NoZip) { Write-Host "  SHA256: $zip.sha256" }
+    if ($msixPath) { Write-Host "  SHA256: $msixPath.sha256" }
 }
 finally {
     Pop-Location

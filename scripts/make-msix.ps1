@@ -1,7 +1,8 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-  Packs a staged Windows build into an MSIX for the Microsoft Store.
+  Packs a staged Windows build into an MSIX, either for the Microsoft Store or
+  as the self-signed sideload package on the download page.
 
 .DESCRIPTION
   build-windows.ps1 invokes this as a separate process. The packing used to be

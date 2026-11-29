@@ -1,13 +1,122 @@
-# Microsoft Store packaging
+# Scribe packaging
+
+There are two Windows packages. They are different builds and must never be
+confused.
+
+| package | identity | signing | what the app shows |
+|---|---|---|---|
+| **sideload** — `scribe-windows-x64.msix`, the artefact on the download page | `packaging/identity.sideload.json` | self-signed (no CA certificate) | **Use a token**, so a token bought at myware.org can be pasted in |
+| **Microsoft Store** — submitted to Partner Center | `packaging/identity.json` | re-signed by Microsoft | **Buy Pro / Restore purchase** |
+
+The download page tells buyers to choose **Use a token**, so the MSIX served
+there must be the sideload build. A Store-signed package buys through the
+Microsoft Store instead. Keep the two identity files and the two sections
+below separate.
+
+## Sideload MSIX (what `download.astro` serves)
+
+Build it with the sideload identity and sign it:
+
+```powershell
+# Once, on the release machine. The private key stays in Cert:\CurrentUser\My;
+# the .pfx and .cer are written to C:\keys (override with -PfxPath).
+powershell -ExecutionPolicy Bypass -File .\scripts\make-test-cert.ps1
+
+powershell -ExecutionPolicy Bypass -File .\scripts\build-windows.ps1 `
+    -SkipTests -Release -Sideload -Sign `
+    -CertificatePath C:\keys\myware-test.pfx -CertificatePassword myware-test
+```
+
+`-Sideload` selects `packaging/identity.sideload.json`, implies `-Msix`, and
+refuses to build without `MYWARE_SCRIBE_LICENCE_PUBKEY` (pass `-LicencePubkey`
+or set the environment variable; `-AllowUnkeyed` is for a local smoke test
+only). The output is `dist\scribe-windows-x64.msix` plus
+`dist\scribe-windows-x64.msix.sha256`. The same run writes
+`dist\scribe-windows-x64.zip`; pass `-NoZip` when only the MSIX is wanted. The
+models are not bundled in either artefact unless `-BundleModels` is passed (an
+offline install only).
+
+The manifest identity is `SeanWu.MyWareScribe.Sideload` with publisher
+`CN=MyWare Scribe Sideload`. Windows refuses a package whose manifest publisher
+does not match the signing certificate subject exactly, so create the
+certificate from the same identity file (the script's default).
+
+Keep the `.pfx` and its password. Reusing the same certificate means buyers who
+have already trusted it install updates without repeating the step; a new
+certificate means everyone trusts it again.
+
+### What the buyer sees on first install
+
+The package is signed with a **self-signed** certificate. MyWare Scribe has no
+CA-issued code-signing certificate, and Windows has never seen this one, so the
+first double-click does not install. That is expected, and it is not a corrupt
+download. Windows shows one of these:
+
+- App Installer: *"This app package is not signed with a trusted certificate.
+  Contact your system administrator or the app developer to obtain a new
+  certificate or app package with a trusted certificate."* (0x800B0109)
+- PowerShell `Add-AppxPackage`: *"A certificate chain processed, but terminated
+  in a root certificate which is not trusted by the trust provider."*
+
+To trust the certificate, do this **once**. Open an **Administrator**
+PowerShell in the folder that holds the downloaded `.msix` and run:
+
+```powershell
+$sig = Get-AuthenticodeSignature .\scribe-windows-x64.msix
+Export-Certificate -Cert $sig.SignerCertificate -FilePath .\myware-scribe-sideload.cer
+Import-Certificate -FilePath .\myware-scribe-sideload.cer `
+    -CertStoreLocation Cert:\LocalMachine\TrustedPeople
+```
+
+Then double-click `scribe-windows-x64.msix` again and choose **Install**. The
+same certificate can be viewed without PowerShell: right-click the `.msix` →
+**Properties** → **Digital Signatures** → select the signature → **Details** →
+**View Certificate** → **Install Certificate** → **Local Machine** → **Place
+all certificates in the following store** → **Trusted People**.
+
+Before trusting it, check what you are trusting:
+
+```powershell
+$sig.SignerCertificate.Subject     # CN=MyWare Scribe Sideload
+$sig.SignerCertificate.Thumbprint
+```
+
+`TrustedPeople` trusts this one certificate for app packages; it does not make
+it a general-purpose root. Developer Mode is not required. If Windows reports
+that sideloading is blocked, enable **Settings → Update & Security → For
+developers → Sideload apps**. The package targets Windows 10 1809 or later. A
+package signed by a different certificate fails the same way: the publisher in
+the manifest and the signing certificate must match.
+
+The package does not carry the models. On first run the app shows a download
+card, fetches the set the current preset needs from the pinned mirrors, resumes
+an interrupted download, and verifies each file's SHA-256. After that the app
+works offline; the files live in the package's private data, which removing the
+package deletes. `scripts\install-msix.ps1` re-launches itself through UAC,
+imports a `.cer` into the machine store, and installs the newest package; pass
+`-Fresh` to delete that private data first.
+
+When a package will not install and the status is not `Valid`,
+`scripts/check-msix.ps1` prints the manifest publisher, the certificate that
+actually signed the file, whether that certificate is trusted, and the exact
+command that fixes it:
+
+    .\scripts\check-msix.ps1
+
+## Microsoft Store submission — a different build
 
 `scripts/build-windows.ps1 -Msix` renders `AppxManifest.xml.template` with the
-values in `identity.json`, then packs the executable and its runtime DLLs.
+values in `packaging/identity.json`, then packs the executable and its runtime
+DLLs. Do **not** pass `-Sideload` for this build. Its files are named
+`myware-scribe-<version>-windows-x64-store.msix` (and `.zip`), so they cannot be
+confused with the download-page `scribe-windows-x64.msix`.
 
-## Before the first submission
+### Before the first submission
 
 1. In Partner Center open **Apps and games → MyWare Scribe → Product
    identity** (the draft submission must exist).
-2. Copy the three values into `identity.json`, replacing the placeholders:
+2. Copy the three values into `packaging/identity.json`, replacing the
+   placeholders:
    - `Package/Identity/Name` → `packageName`
    - `Package/Identity/Publisher` → `publisher`
    - `Package/Properties/PublisherDisplayName` → `publisherDisplayName`
@@ -23,49 +132,26 @@ Then work through the `Before submitting` checklist in `store-listing.md`. It
 carries the copy, the screenshot set and the two texts Partner Center asks for:
 the `runFullTrust` justification and the certification notes.
 
-## Testing locally
+### Testing a Store build locally
 
 The Store re-signs submitted packages, so no certificate is needed to upload.
-To install a build on your own machine first, `scripts/make-test-cert.ps1`
-creates a self-signed code-signing certificate, exports the `.pfx`, and trusts
-it for the current user:
+To install a build on your own machine first, sign it with the self-signed
+certificate created above:
 
-    .\scripts\make-test-cert.ps1
-    .\scripts\build-windows.ps1 -SkipTests -NoZip -Msix -Sign `
+    .\scripts\build-windows.ps1 -SkipTests -SkipModels -NoZip -Msix -Sign `
         -CertificatePath C:\keys\myware-test.pfx -CertificatePassword myware-test
 
-`-Msix` already leaves the models out of the package, so `-SkipModels` is only
-needed when the zip should be slim too.
-
 To sign a package that already exists (for example one a build left unsigned),
-run the same signing step on its own:
+run the signing step on its own:
 
-    .\scripts\sign-msix.ps1 -Msix dist\myware-scribe-0.1.0-windows-x64.msix
+    .\scripts\sign-msix.ps1 -Msix dist\myware-scribe-1.0.0-windows-x64-store.msix
 
 Installing needs the certificate in the machine store, because
 `Add-AppxPackage` validates in the deployment service rather than the caller's
-profile. `scripts/install-msix.ps1` re-launches itself through UAC, imports the
-certificate there, and installs the newest package:
+profile. `scripts/install-msix.ps1` does that import and installs the newest
+package:
 
-    .\scripts\install-msix.ps1
-
-The Store package does not carry the models. On first run the app shows a
-download card, fetches the set the current preset needs from the pinned
-mirrors, resumes a interrupted download, and verifies each file's SHA-256.
-After that the app works offline; the files live in the package's private data,
-which removing the package deletes. `-Fresh` additionally deletes that folder
-explicitly and fails if anything is left behind. Pass `-BundleModels` to pack
-the models in for an offline install instead: the package grows by several
-hundred megabytes and every update re-ships them.
-
-    .\scripts\install-msix.ps1 -Fresh
-
-When a package will not install and the status is not `Valid`,
-`scripts/check-msix.ps1` prints the manifest publisher, the certificate that
-actually signed the file, whether that certificate is trusted, and the exact
-command that fixes it:
-
-    .\scripts\check-msix.ps1
+    .\scripts\install-msix.ps1 -Msix dist\myware-scribe-1.0.0-windows-x64-store.msix -CerPath C:\keys\myware-test.cer
 
 Packing lives in `scripts/make-msix.ps1` and runs as its own process, so
 manifest and makeappx errors can be reproduced without compiling anything:

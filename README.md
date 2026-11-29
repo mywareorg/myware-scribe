@@ -57,10 +57,21 @@ powershell -ExecutionPolicy Bypass -File .\scripts\build-windows.ps1
 It enters the Visual Studio developer environment, runs the release tests,
 builds both executables (`myware-scribe` and the briefing worker
 `myware-summarize`), then stages them together with the sherpa-onnx and Visual C++
-runtime DLLs and the bundled model set from `models.lock.json`, and writes a
-release folder and zip under `dist\`. Use `-SkipModels` to stage only the
-executable and DLLs. With `-Msix` the package leaves the models out (the Store
-build downloads them on first run); `-BundleModels` packs them in anyway.
+runtime DLLs, and writes `dist\scribe-windows-x64.zip` plus its `.sha256`. The
+~1.95 GB model set is fetched on first run, not bundled, which is what keeps the
+download small. `-BundleModels` opts into packing it in for an offline install.
+
+The download-page MSIX is a separate, self-signed sideload build:
+
+```powershell
+.\scripts\build-windows.ps1 -SkipTests -Release -Sideload -Sign `
+    -CertificatePath C:\keys\myware-test.pfx -CertificatePassword myware-test
+```
+
+It writes `dist\scribe-windows-x64.msix` and its `.sha256`, uses
+`packaging\identity.sideload.json`, and is not the Microsoft Store package.
+`packaging\README.md` explains the certificate prompt buyers see. The Store
+build is `-Msix` without `-Sideload`.
 
 The app loads `sherpa-onnx-c-api.dll` and `onnxruntime.dll` from beside
 `myware-scribe.exe` at runtime; no native library is linked into the executable. Only
@@ -120,6 +131,22 @@ adds `ga` (`git add`), `gph` (`git push origin main`), `gpl` (`git pull --rebase
 shortcuts do not appear, `scripts/fix-shortcuts.ps1` pulls, installs, reloads and
 reports what the profile actually contains to `dist\shortcuts-diagnose.txt`.
 
+### Linux release
+
+The portable tarball is built on Linux (cross-compiling it from Windows is not
+supported):
+
+```bash
+MYWARE_SCRIBE_LICENCE_PUBKEY='<hex>' ./scripts/build-linux.sh
+```
+
+It builds `myware-scribe` and `myware-summarize`, then writes
+`dist/scribe-linux-x86_64.tar.gz` and `dist/scribe-linux-x86_64.tar.gz.sha256`.
+The archive unpacks to `scribe-linux-x86_64/`; run `./myware-scribe` from there.
+No installation step and no model set: the models are fetched on first run.
+`--skip-build --bin-dir DIR` packages binaries that already exist, and
+`--help` lists the rest.
+
 ## Models
 
 Models are non-gated and installed into `%LOCALAPPDATA%\myware-scribe\models`
@@ -141,7 +168,7 @@ a model it does not use.
 
 Every preset uses a multilingual model:
 
-- `ggml-tiny-q5_1.bin` (speed) — the free tier's model; shipped with portable releases, downloaded first on a Store install
+- `ggml-tiny-q5_1.bin` (speed) — the free tier's model; downloaded on first run (portable artefacts do not carry the model set)
 - `ggml-small-q5_1.bin` (balanced) — downloaded on demand
 - `ggml-large-v3-turbo-q5_0.bin` (accuracy) — downloaded on demand
 - `sherpa-onnx-pyannote-segmentation-3-0/model.onnx`
@@ -292,13 +319,13 @@ build.
 For a build that is Pro without a Store or a receipt, compile the `pro`
 feature in:
 
-    .\scripts\build-windows.ps1 -SkipTests -Gpu -Unlocked -BundleModels
+    .\scripts\build-windows.ps1 -SkipTests -Gpu -Unlocked
 
 `-Unlocked` passes `--features pro`, so `license::UNLOCKED` pins `Tier::Pro`
 with `Source::Bundled` and the app never asks the Store anything: no
 entitlement check, no purchase dialog, no price. The artefact is named
-`myware-scribe-<version>-windows-x64-pro.zip` so it cannot be confused with
-the Store package. Add `-Msix -Sign` to ship it as an MSIX instead of a zip;
+`scribe-windows-x64-pro.zip` so it cannot be confused with the published
+package. Add `-Msix -Sign` to ship it as an MSIX instead of a zip;
 outside the Store the package is only accepted on machines that trust the
 signing certificate, which is what makes the zip the easier distribution
 channel.

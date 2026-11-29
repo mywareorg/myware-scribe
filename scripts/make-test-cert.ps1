@@ -1,17 +1,23 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-Create a self-signed code-signing certificate for sideloading a local MSIX.
+Create the self-signed code-signing certificate that signs the sideload MSIX.
 
 .DESCRIPTION
-The Microsoft Store re-signs submitted packages, so this certificate is only
-for testing: it lets Add-AppxPackage and the Windows App Certification Kit
-accept a package from build-windows.ps1 -Sign.
+This is the certificate for the package on the download page
+(scripts/build-windows.ps1 -Sideload) and for installing a Store-shaped package
+on a test machine. It is not CA-issued: buyers must trust it once, and
+packaging\README.md documents exactly what they see and which store to use.
+
+The subject comes from packaging\identity.sideload.json by default, because
+Windows refuses a package whose manifest Publisher does not match the signing
+certificate subject exactly. The Store re-signs submitted packages and needs no
+local certificate.
 
 The private key stays in Cert:\CurrentUser\My. A .pfx and a .cer are written
 beside each other under -PfxPath, and the .cer is imported into
 Cert:\CurrentUser\TrustedPeople so this user's machine trusts packages signed
-by it. Both are per-user stores; no elevation is needed.
+by it. Both are per-user stores; no elevation is needed here.
 
 Running again reuses the certificate already in the store, so repeated builds
 do not pile up duplicates. Pass -Force to replace it, which also invalidates
@@ -27,8 +33,11 @@ powershell -ExecutionPolicy Bypass -File .\scripts\make-test-cert.ps1
 param(
     # Windows only installs a package whose manifest Publisher matches the
     # signing certificate's subject exactly, so this defaults to the Publisher
-    # in packaging/identity.json rather than a friendly name.
+    # in the sideload identity rather than a friendly name.
     [string]$Subject,
+    # Identity file whose publisher becomes the subject. The Store identity is
+    # for Partner Center, which re-signs the uploaded package.
+    [string]$IdentityPath = "packaging\identity.sideload.json",
     [string]$PfxPath = "C:\keys\myware-test.pfx",
     [string]$Password = "myware-test",
     # Skip the TrustedPeople import when only the .pfx is wanted.
@@ -44,13 +53,17 @@ Set-StrictMode -Version Latest
 $root = Split-Path -Parent $PSScriptRoot
 
 if (-not $Subject) {
-    $identityFile = Join-Path $root "packaging\identity.json"
+    $identityFile = if ([System.IO.Path]::IsPathRooted($IdentityPath)) {
+        $IdentityPath
+    } else {
+        Join-Path $root $IdentityPath
+    }
     if (Test-Path $identityFile) {
         $identity = Get-Content -Path $identityFile -Raw | ConvertFrom-Json
         if ($identity.publisher) { $Subject = $identity.publisher }
     }
     if (-not $Subject) {
-        throw "No -Subject given and packaging\identity.json has no publisher."
+        throw "No -Subject given and $identityFile has no publisher."
     }
 }
 
@@ -115,5 +128,8 @@ Write-Host "  Thumbprint: $($certificate.Thumbprint)"
 Write-Host "  PFX:        $pfx"
 Write-Host "  CER:        $cer"
 Write-Host ""
-Write-Host "Sign a test package with:"
-Write-Host "  .\scripts\build-windows.ps1 -SkipTests -SkipModels -NoZip -Msix -Sign -CertificatePath `"$pfx`" -CertificatePassword $Password"
+Write-Host "Sign the sideload package with:"
+Write-Host "  .\scripts\build-windows.ps1 -SkipTests -SkipModels -Sideload -Sign -CertificatePath `"$pfx`" -CertificatePassword $Password"
+Write-Host ""
+Write-Host "Buyers trust the exported certificate once (packaging\README.md):"
+Write-Host "  Import-Certificate -FilePath $cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople"

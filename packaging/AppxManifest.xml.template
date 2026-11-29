@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Rendered by scripts/build-windows.ps1 -Msix from packaging/identity.json.
-  Do not hand-edit the generated copy; edit this template instead.
+  Rendered by scripts/build-windows.ps1 -Msix from packaging/identity.json
+  (Microsoft Store) or packaging/identity.sideload.json (-Sideload, the
+  self-signed download-page package). Do not hand-edit the generated copy;
+  edit this template instead.
 
   EntryPoint="Windows.FullTrustApplication" plus the runFullTrust capability is
   the desktop bridge for a plain Win32 executable, and the process runs at the

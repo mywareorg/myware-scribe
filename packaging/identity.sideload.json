@@ -1,0 +1,10 @@
+{
+  "_comment": "For sideloading, not the Store. This is the package identity on the download page, signed with a self-signed certificate. The Store build uses identity.json instead; the two identities must never be swapped. Publisher must match the signing certificate's subject exactly.",
+  "packageName": "SeanWu.MyWareScribe.Sideload",
+  "publisher": "CN=MyWare Scribe Sideload",
+  "publisherDisplayName": "Sean Wu",
+  "displayName": "MyWare Scribe",
+  "description": "Private, offline transcription and speaker diarization.",
+  "applicationId": "MyWareScribe",
+  "backgroundColor": "#C1CAD0"
+}

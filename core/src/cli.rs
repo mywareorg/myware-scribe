@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use crate::audio;
 use crate::event::Event;
-use std::time::SystemTime;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::license::{self, Feature, Tier};
 use crate::pipeline::{self, PipelineMode, PipelineOptions};
@@ -13,6 +13,7 @@ pub fn run(args: &[String]) -> i32 {
     match args.first().map(String::as_str) {
         Some("models") => return run_models(&args[1..]),
         Some("probe") => return run_probe(&args[1..]),
+        Some("license") => return run_license(&args[1..]),
         _ => {}
     }
 
@@ -251,6 +252,179 @@ fn diarize_only_run(inputs: &[std::path::PathBuf], num_speakers: Option<i32>) ->
         println!("{:.3}\t{:.3}\t{}", turn.start, turn.end, turn.speaker);
     }
     0
+}
+
+/// `myware-scribe --cli license install|show`.
+///
+/// `install` is the headless way to activate: it redeems a token with the same
+/// client the GUI uses (or installs a document already obtained), saves the
+/// record and prints the outcome. There is no re-check afterwards.
+fn run_license(args: &[String]) -> i32 {
+    match args.first().map(String::as_str) {
+        Some("install") => run_license_install(&args[1..]),
+        Some("show") => run_license_show(),
+        _ => {
+            eprintln!("{LICENSE_USAGE}");
+            2
+        }
+    }
+}
+
+const LICENSE_USAGE: &str = "\
+usage: myware-scribe --cli license install --key <token> --email <you@example.com>
+       myware-scribe --cli license install --file <path>
+       myware-scribe --cli license show";
+
+fn run_license_install(args: &[String]) -> i32 {
+    let mut key: Option<String> = None;
+    let mut email: Option<String> = None;
+    let mut file: Option<PathBuf> = None;
+
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--key" => {
+                i += 1;
+                match args.get(i) {
+                    Some(value) => key = Some(value.clone()),
+                    None => {
+                        eprintln!("--key needs a value");
+                        return 2;
+                    }
+                }
+            }
+            "--email" => {
+                i += 1;
+                match args.get(i) {
+                    Some(value) => email = Some(value.clone()),
+                    None => {
+                        eprintln!("--email needs a value");
+                        return 2;
+                    }
+                }
+            }
+            "--file" => {
+                i += 1;
+                match args.get(i) {
+                    Some(value) => file = Some(PathBuf::from(value)),
+                    None => {
+                        eprintln!("--file needs a value");
+                        return 2;
+                    }
+                }
+            }
+            other => {
+                eprintln!("unknown option: {other}");
+                return 2;
+            }
+        }
+        i += 1;
+    }
+
+    if let Some(path) = file {
+        if key.is_some() || email.is_some() {
+            eprintln!("use --file on its own, or --key with --email");
+            return 2;
+        }
+        let document = match std::fs::read_to_string(&path) {
+            Ok(document) => document,
+            Err(error) => {
+                eprintln!("error: could not read {}: {error}", path.display());
+                return 1;
+            }
+        };
+        return match license::KeyProvider.install_document(&document) {
+            Ok(record) => finish_install(record, None, Some(&path)),
+            Err(message) => {
+                eprintln!("error: {message}");
+                1
+            }
+        };
+    }
+
+    let key = key.unwrap_or_default();
+    let email = email.unwrap_or_default();
+    let key = key.trim();
+    let email = email.trim();
+    if key.is_empty() && email.is_empty() {
+        eprintln!("Enter both the token and the checkout email.");
+        return 2;
+    }
+    if key.is_empty() {
+        eprintln!("Enter the token from your purchase email.");
+        return 2;
+    }
+    if email.is_empty() {
+        eprintln!("Enter the email you used at checkout.");
+        return 2;
+    }
+
+    match license::KeyProvider.redeem_with_remaining(key, email) {
+        Ok(done) => finish_install(done.record, done.uses_remaining, None),
+        Err(message) => {
+            eprintln!("error: {message}");
+            1
+        }
+    }
+}
+
+/// Adopt the record exactly as the GUI does, save it, then print what happened.
+fn finish_install(
+    record: license::Record,
+    uses_remaining: Option<u64>,
+    file: Option<&Path>,
+) -> i32 {
+    let now = SystemTime::now();
+    let path = license::license_path().unwrap_or_else(|| PathBuf::from("license.json"));
+    let mut state = license::State::load(&path, now);
+    state.adopt(record, now);
+    state.save(&path);
+
+    match file {
+        Some(path) => println!("Pro unlocked from {}.", path.display()),
+        None => println!("Pro unlocked."),
+    }
+    if let Some(remaining) = uses_remaining {
+        if remaining == 1 {
+            println!("1 unlock remains on this token.");
+        } else {
+            println!("{remaining} unlocks remain on this token.");
+        }
+    }
+    0
+}
+
+/// `myware-scribe --cli license show`: the tier the gate will use plus what
+/// the saved document says. Read-only.
+fn run_license_show() -> i32 {
+    let now = SystemTime::now();
+    let path = license::license_path().unwrap_or_else(|| PathBuf::from("license.json"));
+    let state = license::State::load(&path, now);
+    println!("Tier: {}", state.access.tier.label());
+    println!("Source: {}", state.access.source.label());
+
+    let now_s = now
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
+    match license::installed(now_s) {
+        None => {
+            println!("Token: none");
+            0
+        }
+        Some(Ok(claims)) => {
+            println!("Purchased by: {}", claims.subject);
+            match claims.expires {
+                Some(expires) => println!("Expires: {expires}"),
+                None => println!("Expires: never"),
+            }
+            0
+        }
+        Some(Err(problem)) => {
+            println!("Token: invalid ({problem})");
+            1
+        }
+    }
 }
 
 /// `myware-scribe --cli models [download] [--force] [--verify]`

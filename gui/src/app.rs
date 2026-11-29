@@ -42,6 +42,7 @@ use myware_scribe_core::models;
 use myware_briefing::{Briefing, BriefingLine};
 use myware_scribe_core::sidecar::Word;
 use myware_scribe_core::playback::AudioStream;
+use myware_scribe_core::update;
 use myware_scribe_core::vocabulary::Vocabulary;
 
 /// The Settings label that means "whatever Windows has as default".
@@ -1361,6 +1362,10 @@ pub enum Message {
     FeatureAdvance,
     PurchasePro,
     RestorePro,
+    KeyInputChanged(String),
+    KeyEmailChanged(String),
+    RedeemKey,
+    KeyRedeemed(Result<license::Record, String>),
     ToggleTier,
     DownloadModels,
     CancelModelDownload,
@@ -1368,6 +1373,10 @@ pub enum Message {
     DismissToast,
     WaveZoom(f32),
     HelpChoice(HelpKind),
+    /// Fetch the release manifest once, because the user asked.
+    CheckForUpdates,
+    /// The user-initiated check returned; show the one sentence it produced.
+    UpdateChecked(update::Outcome),
     CloseHelp,
     Noop,
     SmsToggled(bool),
@@ -1793,6 +1802,15 @@ pub struct App {
     license: license::State,
     provider: Box<dyn license::Provider>,
     paywall_open: bool,
+    /// The token and checkout email typed into the paywall's Use a token form.
+    key_input: String,
+    key_email: String,
+    /// One line under the form: progress, or why the token was rejected.
+    key_message: Option<String>,
+    key_pending: bool,
+    /// A user-initiated update check is in flight. There is no other reason
+    /// this is ever set: no timer and no launch path touches it.
+    update_pending: bool,
     stage: String,
     /// The pipeline's stage id for the same event `stage` labels: `decoding`,
     /// `transcription`, `diarization`, `loading`, `done`. The label is what the
@@ -2253,6 +2271,11 @@ impl App {
             license: license_state,
             provider,
             paywall_open: false,
+            key_input: String::new(),
+            key_email: String::new(),
+            key_message: None,
+            key_pending: false,
+            update_pending: false,
             stage: "idle".to_string(),
             stage_id: "idle".to_string(),
             progress: 0.0,
@@ -4559,7 +4582,7 @@ impl App {
             let line = self
                 .provider
                 .price()
-                .map(|price| format!("{price} once \u{00b7} lifetime license"))
+                .map(|price| format!("{price} once \u{00b7} the Pro build"))
                 .unwrap_or_else(|| "One-time purchase".to_string());
             body = body.push(
                 text(line)
@@ -4585,6 +4608,45 @@ impl App {
                 .color(scheme.muted),
         );
 
+        // A portable build has no store client; the token bought on myware.org
+        // is its only unlock. Same primitives as the other dialogs: a field, a
+        // submit action and one line of feedback.
+        let key_path = !self.shows(license::Audience::ProOnly) && self.provider.name() == "none";
+        if key_path {
+            body = body.push(
+                text("Enter the token from your myware.org purchase.")
+                    .size(theme::TEXT_XS)
+                    .color(scheme.muted),
+            );
+            body = body.push(
+                column![
+                    text_input("Token", &self.key_input)
+                        .on_input(Message::KeyInputChanged)
+                        .on_submit(Message::RedeemKey)
+                        .width(Length::Fill)
+                        .style(pill_input),
+                    text_input("Email used at checkout", &self.key_email)
+                        .on_input(Message::KeyEmailChanged)
+                        .on_submit(Message::RedeemKey)
+                        .width(Length::Fill)
+                        .style(pill_input),
+                ]
+                .spacing(8)
+                .width(Length::Fill),
+            );
+            if let Some(message) = &self.key_message {
+                body = body.push(
+                    text(message.clone())
+                        .size(theme::TEXT_XS)
+                        .color(if self.key_pending {
+                            scheme.muted
+                        } else {
+                            scheme.danger
+                        }),
+                );
+            }
+        }
+
         let mut actions = row![].spacing(8).align_y(iced::Alignment::Center);
         let mut secondary = row![].spacing(8).align_y(iced::Alignment::Center);
         let mut has_secondary = false;
@@ -4598,11 +4660,11 @@ impl App {
                 .color(scheme.green),
             );
         } else if self.provider.name() == "none" {
-            // No store client: there is nothing to buy or restore here.
+            // No store client: a token is the only unlock here.
             actions = actions.push(
-                text("Purchasing is available in the Store version.")
-                    .size(theme::TEXT_XS)
-                    .color(scheme.muted),
+                action_text("Use a token")
+                    .on_press_maybe((!self.key_pending).then_some(Message::RedeemKey))
+                    .style(color_button(scheme.blue, scheme.on_accent)),
             );
         } else {
             actions = actions.push(
@@ -5997,6 +6059,9 @@ impl App {
             }
             Message::OpenPaywall => {
                 self.paywall_open = true;
+                if !self.key_pending {
+                    self.key_message = None;
+                }
                 Task::none()
             }
             Message::LockedPreset => {
@@ -6085,6 +6150,59 @@ impl App {
                         format!("No purchase to restore ({})", state.label()),
                         Instant::now(),
                     ));
+                }
+                Task::none()
+            }
+            Message::KeyInputChanged(value) => {
+                self.key_input = value;
+                if !self.key_pending {
+                    self.key_message = None;
+                }
+                Task::none()
+            }
+            Message::KeyEmailChanged(value) => {
+                self.key_email = value;
+                if !self.key_pending {
+                    self.key_message = None;
+                }
+                Task::none()
+            }
+            Message::RedeemKey => {
+                if self.key_pending {
+                    return Task::none();
+                }
+                let key = self.key_input.trim().to_string();
+                let email = self.key_email.trim().to_string();
+                if key.is_empty() || email.is_empty() {
+                    self.key_message =
+                        Some("Enter both the token and the checkout email.".to_string());
+                    return Task::none();
+                }
+                self.key_pending = true;
+                self.license.purchase = license::PurchaseState::Pending;
+                self.key_message = Some("Checking the token\u{2026}".to_string());
+                Task::perform(
+                    async move { license::KeyProvider.redeem(&key, &email) },
+                    Message::KeyRedeemed,
+                )
+            }
+            Message::KeyRedeemed(result) => {
+                self.key_pending = false;
+                match result {
+                    Ok(record) => {
+                        self.license.adopt(record, SystemTime::now());
+                        self.save_license();
+                        self.clamp_preset();
+                        self.paywall_open = false;
+                        self.key_input.clear();
+                        self.key_email.clear();
+                        self.key_message = None;
+                        self.toast = Some(("Pro unlocked".to_string(), Instant::now()));
+                    }
+                    Err(message) => {
+                        self.license.purchase = license::PurchaseState::Failed;
+                        self.key_message = Some(message);
+                    }
                 }
                 Task::none()
             }
@@ -6200,6 +6318,22 @@ impl App {
             Message::WaveZoom(factor) => {
                 self.waveform_zoom = factor.clamp(1.0, 16.0);
                 self.save_settings();
+                Task::none()
+            }
+            Message::CheckForUpdates => {
+                self.header_menu = None;
+                if self.update_pending {
+                    return Task::none();
+                }
+                self.update_pending = true;
+                Task::perform(async { update::check() }, Message::UpdateChecked)
+            }
+            Message::UpdateChecked(outcome) => {
+                self.update_pending = false;
+                self.toast = Some((outcome.message(), Instant::now()));
+                if outcome.is_newer() {
+                    open_url(update::DOWNLOAD_URL);
+                }
                 Task::none()
             }
             Message::HelpChoice(kind) => {
@@ -16351,6 +16485,13 @@ impl App {
                 checked: false,
                 enabled: true,
                 action: Some(Message::HelpChoice(HelpKind::About)),
+            },
+            MenuRow {
+                label: "Check for updates",
+                key: None,
+                checked: false,
+                enabled: true,
+                action: Some(Message::CheckForUpdates),
             },
             MenuRow {
                 label: "Licenses",
