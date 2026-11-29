@@ -18,7 +18,8 @@ has not had.
   someone else's computer: doctors, lawyers, researchers, and anyone with a duty
   of confidence. The work happens on the machine that made the recording.
 - **Technical:** Local diarization and transcription. Network access is limited
-  to the model download.
+  to the model download, a one-time Pro activation and a user-started update
+  check.
 - **Store builds:** A Pro purchase or restore asks the store whether the add-on
   is owned. No audio, transcript, filename or path is part of that request.
 
@@ -40,9 +41,12 @@ after the models are installed".
 - **Free:** Speed model, one speaker, one file per run, unlimited files and
   audio length, microphone recording, copy, search and the automatic `.txt`
   transcript.
-- **Pro:** Balanced and Accuracy presets, speaker labels and diarization, batch
-  runs, transcript editing, playback, GPU acceleration, labels, Favorites, and
-  every export and report from the Publish menu. One-time purchase.
+- **Pro:** Balanced and Accuracy presets, speaker labels and diarization (in
+  beta — never promise diarization accuracy; the bar for unqualified claims is
+  `docs/decisions/0001-speaker-labels-beta.md`), batch runs, transcript
+  editing, playback, GPU acceleration, labels, Favorites, and every export and
+  report from the Publish menu. One-time purchase, on the Store or with a
+  myware.org token.
 
 The interface is the same in both: Pro surfaces are visible and locked, so the
 free tier shows what the purchase adds.

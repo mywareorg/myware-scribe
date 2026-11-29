@@ -4,11 +4,14 @@
 
 Local, offline speaker diarization and transcription. A single native Rust
 executable provides both the desktop GUI (iced) and a command-line mode
-(`--cli`). No Python. Network access is limited to downloading models.
+(`--cli`). No Python. Network access is limited to the one-time model
+download, activating Pro (a Store purchase or a myware.org token) and an
+update check you start yourself from the Help menu.
 
-**The name comes from HIPAA.** Audio is processed on your machine, and
-transcripts stay there. The design is HIPAA inspired; it is not HIPAA certified,
-and no certification is claimed.
+**MyWare means yours.** The software is yours, and so is everything you record
+with it. Audio is processed on your machine, and transcripts stay there. The
+design is HIPAA inspired; it is not HIPAA certified, and no certification is
+claimed.
 
 No cloud · No accounts · No telemetry · Audio and transcripts stay on this device.
 
@@ -25,6 +28,11 @@ changes. A detached single-word group falls back to the dominant speaker, which
 avoids one-word speaker flips at noisy turn boundaries. The user picks the
 speaker count with `--num-speakers N` (default 2); there is no auto-detect.
 
+Speaker labels ship as a **beta** feature. Treat them as a starting point for
+editing, not an accuracy guarantee: reviewing a run and renaming its speakers
+is part of the normal workflow. The bar for dropping the beta wording is set
+out in `docs/decisions/0001-speaker-labels-beta.md`.
+
 ## Workspace
 
 - `PRIVACY.md` — data flows, storage locations, network use and retention.
@@ -37,7 +45,10 @@ speaker count with `--num-speakers N` (default 2); there is no auto-detect.
 
 Requires a **Rust toolchain**, **CMake**, and a C/C++ compiler (clang on Linux,
 MSVC on Windows). `whisper.cpp` is built from source; on Linux `sherpa-onnx` is
-too, while Windows loads prebuilt sherpa-onnx DLLs at runtime.
+too, while Windows loads prebuilt sherpa-onnx DLLs at runtime. The GUI depends
+on [myware-ui](https://gitlab.com/mywareorg/myware-ui.git) as a **git
+dependency** pinned to revision `64d50501fc6b93da25869275d054205558155fcf`
+in `gui/Cargo.toml`, so a clean clone builds with no sibling checkout:
 
 ```bash
 cargo build --release            # target/release/myware-scribe
@@ -150,8 +161,9 @@ No installation step and no model set: the models are fetched on first run.
 ## Models
 
 Models are non-gated and installed into `%LOCALAPPDATA%\myware-scribe\models`
-(Windows) or `~/.cache/myware-scribe/models` (Linux/macOS). Downloading models
-and confirming a Pro purchase are the only reasons the app uses the network; the
+(Windows) or `~/.cache/myware-scribe/models` (Linux). Fetching models,
+activating Pro (a Store purchase or a myware.org token redemption) and the
+user-initiated update check are the only reasons the app uses the network; the
 transcription pipeline itself never does.
 
 Download everything at once:
@@ -187,13 +199,15 @@ runtime downloads cannot disagree.
 
 Downloads try, in order: `MYWARE_SCRIBE_MODEL_MIRROR` (an extra base URL that
 serves `<file>`), the public GitLab package mirror
-(`mywareorg/hippo-transcribe-models`), then the pinned upstream Hugging Face
-/ k2-fsa URLs as fallbacks.
+(`librewarelive/hippo-transcribe-models`, the project `models.lock.json`
+pins), then the pinned upstream Hugging Face / k2-fsa URLs as fallbacks.
 
-Portable release packages ship a `models/` directory beside the executable. It
-is read-only and used as-is; downloads always go to the writable models
-directory. Store packages leave the models out and download them on first run,
-so the package and its updates stay small.
+Release artefacts do not bundle the model set: files are fetched on first run.
+A read-only `models/` directory beside the executable remains supported as an
+optional offline-install capability (stage it with
+`scripts/fetch-models.sh`) and is used as-is when present; downloads always
+go to the writable models directory. Store packages leave the models out and
+download them on first run, so the package and its updates stay small.
 
 Overrides: `MYWARE_SCRIBE_MODELS_DIR` (root),
 `MYWARE_SCRIBE_MODEL_MIRROR` (extra download mirror),
@@ -255,9 +269,11 @@ written next to the audio or into `--output-dir`.
 
 whisper.cpp uses the fastest backend the build provides:
 
-- **macOS** — Metal on every build. `--features coreml` additionally offloads
-  the encoder to Core ML, which requires a converted `*-encoder.mlmodelc` beside
-  the model; without one Metal is used.
+- **macOS** — not shipped or tested in 1.0. The build paths below are noted
+  for completeness: Metal on every build, and `--features coreml` additionally
+  offloads the encoder to Core ML, which requires a converted
+  `*-encoder.mlmodelc` beside the model; without one Metal is used. No macOS
+  package exists in 1.0 and none of this has been run on real hardware.
 - **Windows/Linux** — Vulkan + OpenMP with `--features gpu`. Opt-in: the Windows
   script builds CPU-only unless you pass `-Gpu`, which requires the Vulkan SDK.
   An installed SDK does not switch the backend on by itself. The SDK is only
@@ -297,17 +313,24 @@ over a corpus for backend and preset comparisons.
 The free tier is the full-length pipeline: the Speed model, one speaker, one
 file per run, unlimited files and audio length, microphone recording, copy,
 search and the automatic `.txt` transcript. Pro adds the Balanced and Accuracy
-presets, speaker diarization and labels, batch runs, transcript editing, audio
-playback, GPU acceleration, labels, Favorites and every export or report from
-the Publish menu.
+presets, speaker labels (beta) with diarization, batch runs, transcript
+editing, audio playback, GPU acceleration, labels, Favorites and every export
+or report from the Publish menu.
 
-Pro is a one-time purchase on the Store. The packaged Windows build asks
-`Windows.Services.Store` whether the durable `pro` add-on is owned and starts
-the purchase from the paywall; portable builds have no purchase path, so they
-stay on the free tier unless the `pro` feature is compiled in. Entitlement lives
-in `license.json` beside the settings and never deletes transcripts or queue
-items; a lapsed licence falls back to the free tier, and a checked entitlement
-survives 30 days offline before it re-verifies.
+Pro is a one-time purchase, and there are two ways to pay for it. The packaged
+Store build asks `Windows.Services.Store` whether the durable `pro` add-on is
+owned and starts the purchase from the paywall's **Buy Pro**. Builds outside
+the Store — the sideload MSIX on the download page and the portable archives —
+show **Use a token** instead: tokens are bought at myware.org in packs of 1, 3
+or 5 for $50, $100 or $150, and each token carries two uses (one for Scribe,
+one for Voice). Pasting a token redeems it once against
+`https://myware.org/api/redeem`; the returned licence document is verified
+offline against an Ed25519 key compiled into the build, so activation is the
+only network step. Entitlement lives in `license.json` beside the settings and
+never deletes transcripts or queue items; a lapsed licence falls back to the
+free tier. A checked Store entitlement survives 30 days offline before it
+re-verifies; a redeemed token installs a perpetual record that never
+re-verifies.
 
 There is no tier override in a shipped binary. Development builds switch tiers
 with the debug-only header toggle, and `scripts\run-windows.ps1 -Pro` / `-Free`
@@ -362,7 +385,8 @@ saves as PDF, Word or plain text through the native save dialog. It is a derived
 document, not a record: the transcript stays the source of truth.
 
 The briefing helper runs on the CPU by default. Built with
-`cargo build -p myware-summarize --features vulkan` (or `metal`/`cuda`), set
+`cargo build -p myware-summarize --features vulkan` (or `metal`/`cuda`; `metal`
+is a macOS build, which 1.0 does not ship or test), set
 `MYWARE_BRIEFING_GPU_LAYERS` to the number of layers to offload; a CPU-only build
 ignores the variable.
 
@@ -451,9 +475,12 @@ them with `python3 scripts/make-privacy-page.py` after editing `PRIVACY.md`.
 Audio, transcripts, diarization caches, models and settings stay on the machine
 that runs MyWare Scribe. There is no cloud service, no account, no telemetry
 and no analytics. Network access is the one-time model download (with optional
-checksum-verified mirror overrides) and, only for a Pro purchase or restore, the
-store's entitlement check: the store reports whether the add-on is owned, and
-nothing about the audio or the transcript is part of that request.
+checksum-verified mirror overrides), a one-time Pro activation (on a Store
+purchase or restore the store's entitlement check reports whether the add-on
+is owned; on a direct-download build a token is redeemed once with
+myware.org), and an update check that runs only when you choose it from the
+Help menu and never downloads or installs anything itself. Nothing about the
+audio, the transcripts or your file paths is part of any of these requests.
 
 See [`PRIVACY.md`](PRIVACY.md) for the full data-flow and retention details.
 
