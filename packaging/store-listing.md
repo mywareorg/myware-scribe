@@ -70,7 +70,7 @@ audio to text
 
 - Support contact: the address registered in Partner Center.
 - Website: optional, leave blank.
-- Privacy policy URL: `https://myware-scribe-1f7a72.gitlab.io/` (live; serves the generated privacy page) (the `pages` job in `.gitlab-ci.yml` publishes `PRIVACY.md` there on every push to `main`; confirm Pages is enabled for the project).
+- Privacy policy URL: `https://myware.org/privacy/` (live and public; it covers both the store website and the desktop applications). The GitLab Pages copy at `https://myware-scribe-1f7a72.gitlab.io/` serves the generated `PRIVACY.md` but currently requires GitLab sign-in (Pages access control is on), so it must not be the listing URL unless that is set to "Everyone".
 - Copyright: `(c) 2026 Sean Wu`.
 
 ## Restricted capability and certification notes
