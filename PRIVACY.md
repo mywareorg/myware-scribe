@@ -37,8 +37,9 @@ the network.
 - **Microphone recordings** — only when you press Record. Capture happens on
   the machine and the WAV is written where your transcripts go; nothing is sent
   anywhere.
-- **Entitlement** — a Pro purchase writes the tier and the last verified state to
-  `license.json` beside the settings. It holds no audio, no transcript and no
+- **Entitlement** — a Pro purchase or token redemption writes the licence
+  record to `license.json` beside the settings (the store's verified state, or
+  the signed document a token returns). It holds no audio, no transcript and no
   file metadata.
 
 - **Logs** — the last five runs write a local log (`%LOCALAPPDATA%\myware-scribe\logs`
@@ -53,9 +54,12 @@ against the buyer's store account; that record is a purchase, not a transcript.
 
 ## Network use
 
-MyWare Scribe reaches the network in two cases only: obtaining models, and,
-in a store build that has been bought or is being restored, asking the store
-whether the Pro add-on is owned.
+MyWare Scribe reaches the network in these cases: obtaining models, activating
+Pro (redeeming a token at myware.org on a direct-download build, or — in a
+Store build that has been bought or is being restored — asking the store
+whether the Pro add-on is owned), and an update check that runs only when you
+choose it from the Help menu. There is no polling, and no application update
+is ever downloaded or installed automatically.
 
 ### Model download
 
@@ -65,11 +69,27 @@ whether the Pro add-on is owned.
 - No audio, transcript, filename, path, usage event or identifier is sent with
   those requests.
 
+### Token redemption (direct-download builds)
+
+- Only a token you paste at the paywall's **Use a token** triggers this; the
+  sideload MSIX and portable archives activate Pro this way. Tokens are bought
+  at myware.org in packs of 1, 3 or 5, and each token carries two uses (one
+  Scribe, one Voice).
+- The app makes one POST to `https://myware.org/api/redeem` carrying the token,
+  the email you used at checkout and the application id (`scribe`) — the
+  purchase identifiers myware.org issued. It never carries audio, transcripts,
+  filenames, file paths or usage data.
+- The reply is a licence document signed with Ed25519. The app verifies the
+  signature offline against a public key compiled into the build, writes the
+  document to `license.json`, and never asks again — activation is the only
+  network step, and a redeemed token needs no re-verification.
+
 ### Store licensing
 
-- Only a Pro purchase or restore triggers this. The free tier never contacts a
-  store: with the models already installed, a free installation generates no
-  network traffic at all.
+- Only a Pro purchase or restore in a Store-installed build triggers this. The
+  free tier never contacts a store: with the models already installed, a free
+  installation generates no network traffic unless you start the update check
+  yourself.
 - The request is made by the store client — the Microsoft Store on Windows — not
   by MyWare Scribe. That client supplies the account, device and purchase
   records it already holds, under the platform operator's privacy statement.
@@ -79,7 +99,19 @@ whether the Pro add-on is owned.
 - The answer is cached on disk, so Pro keeps working offline. The cached answer is
   re-checked after 30 days, or when the store reports that entitlements changed.
 
-After models are installed, transcription itself has no network dependency.
+### Update check
+
+- Runs only when you choose **Check for updates** in the Help menu. There is no
+  timer, no startup call, no idle check and no prompt.
+- The app makes one GET to `https://myware.org/api/releases` with a 20-second
+  timeout, compares the published version with its own and shows the answer.
+  The request has no body, and the application adds no identifier of its own.
+- If a newer version exists, the app opens `https://myware.org/download` in
+  your browser. Downloading and installing an update stays your act.
+
+Transcription itself makes no network requests. After models are installed,
+transcription has no network dependency, and nothing about audio, transcripts
+or file paths is ever sent.
 
 ## Telemetry and accounts
 

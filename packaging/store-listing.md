@@ -8,7 +8,7 @@ MyWare Scribe
 
 ## Short description (under 200 characters)
 
-Turn recordings into speaker-labelled transcripts on your own PC. No account, no uploads, no audio leaving the machine.
+Turn recordings into transcripts on your own PC, with beta speaker labels on Pro. No account, no uploads, no audio leaving the machine.
 
 ## Long description
 
@@ -16,7 +16,7 @@ MyWare Scribe turns interviews, meetings and voice notes into readable, speaker-
 
 Drop in audio or video and it produces a transcript you can read, search, edit and export. Speech recognition and speaker separation run on your own computer. The models download once on first launch — about 35 MB for the free tier's model — and after that transcription works with the network disconnected. There is no account to create and no usage data to collect.
 
-It is built for the recordings people actually have: interviews, panel discussions, lectures and calls recorded on a phone. A single-speaker recording is transcribed in one pass; a recording with two or more speakers is split into turns first, so each line carries the right speaker. Language detection is automatic, or you can pin a language.
+It is built for the recordings people actually have: interviews, panel discussions, lectures and calls recorded on a phone. A single-speaker recording is transcribed in one pass; a recording with two or more speakers is split into turns first, so the transcript can name who is speaking. Speaker labels are in beta on the Pro tier: they are a starting point for editing, not a promise of accuracy, and a review pass while renaming speakers is part of the normal workflow. Language detection is automatic, or you can pin a language.
 
 What you get:
 - A queue that keeps its rows after a run, so you can see what was processed. Each transcript lands in History the moment its file finishes, marked unread until you open it.
@@ -27,14 +27,15 @@ What you get:
 - Recording from the microphone with a two-second countdown, then transcription of the take.
 - Light and dark themes, and a desktop notification when the whole queue is done.
 
-The free version covers the whole pipeline: the Speed model, one speaker, one file per run, unlimited files and audio length, microphone recording, copy, search and the automatic transcript. Pro adds the Balanced and Accuracy models, speaker labels, batch runs, transcript editing, playback, GPU acceleration, labels, Favorites, and every export and report from the Publish menu. Pro is a one-time purchase; the interface is the same in both, so you can see what it adds before you buy.
+The free version covers the whole pipeline: the Speed model, one speaker, one file per run, unlimited files and audio length, microphone recording, copy, search and the automatic transcript. Pro adds the Balanced and Accuracy models, speaker labels (beta), batch runs, transcript editing, playback, GPU acceleration, labels, Favorites, and every export and report from the Publish menu. Pro is a one-time purchase and the interface is the same in both, so you can see what it adds before you buy. This Store build unlocks Pro with the Buy Pro button on the paywall; the direct-download build from myware.org shows Use a token instead and unlocks with a token bought there — sold in packs of 1, 3 or 5 for $50, $100 or $150, each token carrying two uses (one Scribe, one Voice).
 
-Everything stays on the machine: audio files, transcripts, models and logs. The only network use is downloading the models. There is no telemetry and nothing is uploaded.
+Everything stays on the machine: audio files, transcripts, models and logs. Transcription itself makes no network requests, and nothing about your audio or transcripts is sent anywhere. The network is used for a one-time model download, for activating Pro (the Store purchase here, or a token redemption on the direct-download build), and for an update check that runs only when you choose it from the Help menu — nothing is polled, and no update is ever downloaded or installed automatically. There is no telemetry and nothing is uploaded.
 
 ## Feature bullets
 
 - Full-length transcription on your own machine, unlimited files
-- Speaker-labelled transcripts (Pro)
+- Speaker-labelled transcripts, in beta (Pro)
+- Pro by a one-time Store purchase, or a myware.org token on the direct-download build
 - Export as text, .srt or .vtt subtitles, Markdown, CSV or Word (Pro)
 - One-document reports with participants and an optional summary (Pro)
 - Batch queue for whole folders; finished rows stay visible (Pro)
@@ -105,7 +106,7 @@ For any recapture, shoot on the Windows build machine at 100% display scaling wi
 
 - [ ] Pass `-Version` so the package reports a four-part version, for example `-Version 1.0.0` renders `1.0.0.0`. Every later submission must be higher.
 - [ ] Build without `-Sign`: the Store re-signs. `-Sign` is only for sideloading.
-- [ ] Confirm `packaging/identity.json` still matches Partner Center character for character. Current values are `SeanWu.MyWareTranscribe`, `CN=6862352A-51D9-40F2-9242-0F769B2F87AB`, display name `Sean Wu`.
+- [ ] Confirm `packaging/identity.json` still matches Partner Center character for character. The locked identity values are package name `SeanWu.MyWareScribe`, publisher `CN=6862352A-51D9-40F2-9242-0F769B2F87AB` and publisher display name `Sean Wu` (`packaging/identity.json` and `identity-numbers.txt` agree); the character-for-character confirmation against Partner Center happens at submission.
 - [ ] Create the durable Pro add-on in Partner Center before building: give it the product ID `pro` (the client finds the add-on by that ID, so no Store ID is compiled in), set its price and markets, and submit it with the app.
 - [ ] Test the purchase flow once the app and add-on pass certification: keep the listing "not discoverable", install the Store build on the dev machine, then buy, restore, refund and go offline. Make the listing public only after that passes.
 - [ ] Complete the IARC questionnaire, the age-rating section and the system requirements block.
