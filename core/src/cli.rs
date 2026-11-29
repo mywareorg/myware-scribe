@@ -18,7 +18,9 @@ pub fn run(args: &[String]) -> i32 {
     }
 
     let mut inputs: Vec<PathBuf> = Vec::new();
-    let mut preset = String::from("balanced");
+    // speed is the default and the free tier's preset (README, CLI section):
+    // defaulting to balanced would refuse to run at all for a free user.
+    let mut preset = String::from("speed");
     let mut num_speakers: Option<i32> = Some(2);
     let mut output_dir: Option<PathBuf> = None;
     let mut timestamps = true;
