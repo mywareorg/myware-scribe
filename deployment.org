@@ -6,8 +6,8 @@
 Private by design. Offline by default.
 
 ** Origin
-The name comes from HIPAA. Audio is processed on the user's machine, and
-transcripts stay there.
+The name says whose it is — yours. Your recordings stay on the machine that
+made them.
 
 ** Proof points
 - No cloud
@@ -17,16 +17,18 @@ transcripts stay there.
 
 ** Technical
 Local speaker diarization and transcription. Network access is limited to the
-one-time model download. A Pro purchase or restore additionally asks the store
-whether the add-on is owned; no audio, transcript, filename or path is sent.
+model download, a one-time Pro activation and a user-started update check. A
+Store Pro purchase or restore additionally asks the store whether the add-on is
+owned; no audio, transcript, filename or path is sent.
 
 ** Free tier
-Balanced model. One speaker. Full-length transcripts, unlimited files. No
+Speed model. One speaker. Full-length transcripts, unlimited files. No
 minutes, no account, no subscription.
 
 ** Pro tier
-Speed and Accuracy presets, speaker labels, batch transcription, transcript
-editing and audio playback. One-time purchase.
+Balanced and Accuracy presets, speaker labels and diarization (in beta — never
+promise diarization accuracy), batch transcription, transcript editing and
+audio playback. One-time purchase, on the Store or with a myware.org token.
 
 Use this copy consistently across the Microsoft Store, Mac App Store and GitLab
 project description. Do not claim HIPAA certification or compliance. Link the
