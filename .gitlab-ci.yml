@@ -8,14 +8,14 @@
 # a superseded commit cancels instead of finishing, and its own `resource_group`
 # (one shared group would serialise the two platforms against each other).
 #
-# CI emits UNSIGNED artefacts: scribe-linux-x86_64.tar.gz (+ .sha256) and
-# scribe-windows-x64.zip (+ .sha256). Signing does not happen here. The MSIX and
-# any signed zip are produced manually on the release machine, with the
-# certificate in Cert:\CurrentUser\My (see scripts/make-test-cert.ps1,
-# scripts/sign-msix.ps1 and packaging/README.md). Publication to the download
-# host is also manual and outside this pipeline: scripts/publish-release.mjs in
-# the myware-store repo uploads to the `myware-releases` R2 bucket served at
-# myware.org /releases/*.
+# CI emits the artefacts with checksums: scribe-linux-x86_64.tar.gz (+ .sha256)
+# and scribe-windows-x64.zip (+ .sha256). The Windows binaries and the MSIX are
+# signed with Azure Trusted Signing when the six variables in windows-build are
+# set, and carry the test/self-signed certificate otherwise (see
+# scripts/sign-azure.ps1, scripts/sign-msix.ps1, scripts/make-test-cert.ps1 and
+# packaging/README.md). Publication to the download host is manual and outside
+# this pipeline: scripts/publish-release.mjs in the myware-store repo uploads to
+# the `myware-releases` R2 bucket served at myware.org /releases/*.
 
 stages: [build]
 
