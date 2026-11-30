@@ -35,7 +35,10 @@ Provisioning, once, before the variables exist:
      Signing Certificate Profile Signer" role on the signing account.
   3. The Trusted Signing Client Tools on the runner:
      winget install -e --id Microsoft.Azure.TrustedSigningClientTools
-  4. The six variables above as masked CI/CD variables.
+  4. The six variables above as masked CI/CD variables. Mark all six Protected,
+     and protect main and the v* tag pattern: protected variables inject only on
+     protected refs, so merge-request builds sign nothing and only main and tags
+     get a production signature.
 
 The signer is never allowed to fail the build merely because it is unconfigured:
 a missing variable is the normal state. Once all six are set, however, a failed

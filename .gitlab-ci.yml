@@ -62,6 +62,9 @@ windows-build:
   #      AZURE_CLIENT_SECRET, AZURE_CODESIGN_ENDPOINT,
   #      AZURE_CODESIGN_ACCOUNT, AZURE_CODESIGN_PROFILE. AZURE_CODESIGN_DLIB is
   #      optional and only moves the x64 dlib off its default install path.
+  #      Mark all six Protected, and protect main and the v* tag pattern:
+  #      protected variables inject only on protected refs, so merge-request
+  #      builds sign nothing and only main and tags get a production signature.
   tags: [windows]
   interruptible: true
   resource_group: windows-build
