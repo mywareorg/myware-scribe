@@ -44,8 +44,6 @@ mod windows_impl {
         RoInitialize, RO_INIT_MULTITHREADED, RO_INIT_SINGLETHREADED,
     };
     use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
-    use windows_sys::Win32::Foundation::APPMODEL_ERROR_NO_PACKAGE;
-    use windows_sys::Win32::Storage::Packaging::Appx::GetCurrentPackageFullName;
 
     /// Product ID entered in Partner Center for the durable Pro add-on.
     const ADD_ON_TOKEN: &str = "pro";
@@ -181,11 +179,10 @@ mod windows_impl {
     }
 
     /// True when the process has a package identity, which is what gives the
-    /// Store something to answer about.
+    /// Store something to answer about. The check lives in core so the tier
+    /// resolver and this client agree on what "a Store install" means.
     fn packaged() -> bool {
-        let mut length = 0u32;
-        let status = unsafe { GetCurrentPackageFullName(&mut length, std::ptr::null_mut()) };
-        status != APPMODEL_ERROR_NO_PACKAGE
+        myware_scribe_core::license::store_authority()
     }
 
     /// The Pro add-on, found by the product ID it was created with.

@@ -47,6 +47,12 @@ whisper-rs = { version = "0.16", features = ["metal"] }
 
 [target.'cfg(windows)'.dependencies]
 libloading = "0.8"
+# Package identity detection for `license::store_authority`. The GUI Store
+# client delegates to the same check so there is one owner of the logic.
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Storage_Packaging_Appx",
+] }
 
 [target.'cfg(not(windows))'.dependencies]
 sherpa-rs-sys = { version = "0.6.8", default-features = false, features = ["static"] }

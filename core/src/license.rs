@@ -274,16 +274,15 @@ impl Source {
     /// Read the marker out of a stored record.
     ///
     /// `Record::source` stays a free-form `Option<String>`, so a record written
-    /// by another build still deserialises. An unknown marker is read as a
-    /// purchase rather than as Free: a bookkeeping rename must never make an
-    /// offline licence display as if it had lapsed.
+    /// by another build still deserialises. An unknown marker is read as
+    /// `Source::None`, never as a purchase: the marker is bookkeeping, not
+    /// evidence, and a renamed or forged value must not invent an entitlement.
     fn parse(value: Option<&str>) -> Self {
         match value {
             Some("key") => Source::Key,
             Some("store") => Source::Store,
             Some("bundled") => Source::Bundled,
-            Some("none") | None => Source::None,
-            Some(_) => Source::Store,
+            Some(_) | None => Source::None,
         }
     }
 }
@@ -671,36 +670,162 @@ fn redeem_error(status: u16, body: &str) -> String {
     }
 }
 
-/// Pure effective-access calculation. `pro_override` lets the dev provider
-/// force a tier without touching the persisted record.
-pub fn access_for(record: &Record, pro_override: Option<bool>, now: SystemTime) -> Access {
-    // The always-Pro edition never consults a receipt or the clock.
+/// True when this process has a package identity, so the platform Store has
+/// something to answer about.
+///
+/// Only a packaged Windows build has one. Every other platform, and the
+/// portable Windows build, report `false`, which is what stops a store record
+/// from granting Pro outside a Store install. The GUI's store client delegates
+/// here so the detection has a single owner.
+#[cfg(windows)]
+pub fn store_authority() -> bool {
+    use windows_sys::Win32::Foundation::APPMODEL_ERROR_NO_PACKAGE;
+    use windows_sys::Win32::Storage::Packaging::Appx::GetCurrentPackageFullName;
+
+    let mut length = 0u32;
+    let status = unsafe { GetCurrentPackageFullName(&mut length, std::ptr::null_mut()) };
+    status != APPMODEL_ERROR_NO_PACKAGE
+}
+
+#[cfg(not(windows))]
+pub fn store_authority() -> bool {
+    false
+}
+
+/// Evidence, independent of the cached record, that an offline check found.
+///
+/// Built by [`State::load`] and [`State::refresh`] from the saved document and
+/// the platform Store authority. In a shipped build this is the only evidence
+/// Pro may be granted on: the record is a cache, never proof.
+#[derive(Debug, Clone, Default)]
+pub struct Corroboration {
+    /// A saved key document that verified offline against the build's public
+    /// key. `Some` even when the claims are for another tier or product; the
+    /// resolver checks the tier.
+    pub key: Option<Claims>,
+    /// A packaged Store-identity process may vouch for a store receipt's
+    /// 30-day grace window.
+    pub store_authority: bool,
+}
+
+/// Development builds and tests keep trusting the cached record: the debug
+/// toggle and the suite depend on it. Every other build corroborates. This is
+/// the single switch that decides which path a binary takes; shipped release
+/// builds are therefore always strict.
+const TRUST_CACHED_RECORD: bool = cfg!(debug_assertions) || cfg!(test);
+
+/// Pure effective-access calculation.
+///
+/// `pro_override` lets the dev provider force a tier without touching the
+/// persisted record. `corroboration` carries the evidence a release build
+/// requires; development builds and tests ignore it (see
+/// [`TRUST_CACHED_RECORD`]) and keep reading the record.
+pub fn access_for(
+    record: &Record,
+    pro_override: Option<bool>,
+    corroboration: &Corroboration,
+    now: SystemTime,
+) -> Access {
+    resolve_access(
+        record,
+        pro_override,
+        corroboration,
+        now,
+        !TRUST_CACHED_RECORD,
+    )
+}
+
+/// The resolution itself, with `strict` made explicit so the strict path is
+/// testable even when the test binary would otherwise trust the record.
+fn resolve_access(
+    record: &Record,
+    pro_override: Option<bool>,
+    corroboration: &Corroboration,
+    now: SystemTime,
+    strict: bool,
+) -> Access {
+    // 1. The always-Pro edition never consults a receipt or the clock.
     if UNLOCKED && !cfg!(test) {
         return Access {
             tier: Tier::Pro,
             source: Source::Bundled,
         };
     }
-    // An explicit development override wins; otherwise a local opt-out beats
-    // a purchased entitlement.
-    if pro_override.is_none() && record.force_free {
+    // 2. An explicit development override wins.
+    if let Some(force) = pro_override {
+        return if force {
+            Access {
+                tier: Tier::Pro,
+                source: Source::Store,
+            }
+        } else {
+            Access::default()
+        };
+    }
+    // 3. A local opt-out beats a purchased entitlement.
+    if record.force_free {
+        return Access::default();
+    }
+    if !strict {
+        return record_access(record, now);
+    }
+
+    // 4. A saved key that verified offline grants Pro regardless of the cache.
+    if let Some(claims) = &corroboration.key {
+        if claims.tier == Tier::Pro {
+            return Access {
+                tier: Tier::Pro,
+                source: Source::Key,
+            };
+        }
+    }
+    // 5. A store receipt only when a Store authority exists and the check is
+    // inside the 30-day grace window.
+    if record.pro
+        && record.source.as_deref() == Some(Source::Store.as_str())
+        && corroboration.store_authority
+    {
+        let now_s = observed_now(record, unix(now));
+        let checked = record.checked_unix.unwrap_or(now_s);
+        if days_between(checked, now_s) <= GRACE_DAYS {
+            return Access {
+                tier: Tier::Pro,
+                source: Source::Store,
+            };
+        }
+    }
+    // 6. Nothing corroborated it.
+    Access::default()
+}
+
+/// The development/test path: the record is trusted as the old model did,
+/// including its purchase marker. An unknown marker no longer reads as a
+/// purchase; the tier still survives.
+fn record_access(record: &Record, now: SystemTime) -> Access {
+    if !record.pro {
         return Access::default();
     }
     let now_s = observed_now(record, unix(now));
-    let pro = pro_override.unwrap_or(record.pro);
-    if pro {
-        let checked = record.checked_unix.unwrap_or(now_s);
-        let within_grace = days_between(checked, now_s) <= GRACE_DAYS;
-        return Access {
-            tier: if within_grace { Tier::Pro } else { Tier::Free },
-            source: if within_grace {
-                Source::Store
-            } else {
-                Source::None
-            },
-        };
+    let checked = record.checked_unix.unwrap_or(now_s);
+    if days_between(checked, now_s) > GRACE_DAYS {
+        return Access::default();
     }
-    Access::default()
+    Access {
+        tier: Tier::Pro,
+        source: Source::parse(record.source.as_deref()),
+    }
+}
+
+/// Build the corroboration for `now`. Development builds and tests skip the
+/// I/O entirely; their resolver trusts the record.
+fn corroboration(now: SystemTime) -> Corroboration {
+    if TRUST_CACHED_RECORD {
+        return Corroboration::default();
+    }
+    Corroboration {
+        key: installed(unix(now)).and_then(Result::ok),
+        store_authority: store_authority(),
+    }
 }
 
 /// Persisted state + the access derived from it.
@@ -718,25 +843,17 @@ impl State {
             .ok()
             .and_then(|text| serde_json::from_str::<Record>(&text).ok())
             .unwrap_or_default();
-        let mut state = Self {
-            access: access_for(&record, None, now),
-            record,
-            purchase: PurchaseState::Idle,
-        };
-        // The record only says which purchase produced the tier; the always-Pro
-        // edition reports its own source. A record with no marker keeps
-        // `access_for`'s answer.
-        if !(UNLOCKED && !cfg!(test)) && state.record.pro {
-            if let Some(marker) = state.record.source.as_deref().filter(|s| !s.is_empty()) {
-                state.access.source = Source::parse(Some(marker));
-            }
-        }
-        state.purchase = if state.access.tier == Tier::Pro {
+        let access = access_for(&record, None, &corroboration(now), now);
+        let purchase = if access.tier == Tier::Pro {
             PurchaseState::Active
         } else {
             PurchaseState::Idle
         };
-        state
+        Self {
+            record,
+            access,
+            purchase,
+        }
     }
 
     pub fn save(&self, path: &Path) {
@@ -757,16 +874,7 @@ impl State {
             None => now_s,
         });
         let before = self.access.tier;
-        self.access = access_for(&self.record, pro_override, now);
-        // `access_for` only knows the tier, not which purchase produced it.
-        // Take the record's marker so a key keeps reading as myware.org and a
-        // receipt keeps reading as the Store. A record with no marker keeps
-        // `access_for`'s answer. The always-Pro edition reports its own source.
-        if pro_override.is_none() && self.access.tier == Tier::Pro && !(UNLOCKED && !cfg!(test)) {
-            if let Some(marker) = self.record.source.as_deref().filter(|s| !s.is_empty()) {
-                self.access.source = Source::parse(Some(marker));
-            }
-        }
+        self.access = access_for(&self.record, pro_override, &corroboration(now), now);
         if self.access.source == Source::None && self.access.tier == Tier::Free {
             self.purchase = PurchaseState::Idle;
         } else {
@@ -957,13 +1065,23 @@ mod tests {
             source: Some("store".to_string()),
             ..Record::default()
         };
-        let fresh = access_for(&record, None, at(2_000_000));
+        let fresh = access_for(&record, None, &Corroboration::default(), at(2_000_000));
         assert_eq!(fresh.tier, Tier::Pro);
 
-        let stale = access_for(&record, None, at(2_000_000 + 2 * 86_400));
+        let stale = access_for(
+            &record,
+            None,
+            &Corroboration::default(),
+            at(2_000_000 + 2 * 86_400),
+        );
         assert_eq!(stale.tier, Tier::Pro);
 
-        let expired = access_for(&record, None, at(2_000_000 + 31 * 86_400));
+        let expired = access_for(
+            &record,
+            None,
+            &Corroboration::default(),
+            at(2_000_000 + 31 * 86_400),
+        );
         assert_eq!(expired.tier, Tier::Free);
     }
 
@@ -971,7 +1089,7 @@ mod tests {
     fn dev_override_wins_over_the_record() {
         let record = Record::default();
         assert_eq!(
-            access_for(&record, Some(true), at(0)).tier,
+            access_for(&record, Some(true), &Corroboration::default(), at(0)).tier,
             Tier::Pro,
             "override should force Pro"
         );
@@ -980,7 +1098,10 @@ mod tests {
             checked_unix: Some(0),
             ..Record::default()
         };
-        assert_eq!(access_for(&paid, Some(false), at(0)).tier, Tier::Free);
+        assert_eq!(
+            access_for(&paid, Some(false), &Corroboration::default(), at(0)).tier,
+            Tier::Free
+        );
     }
 
     #[test]
@@ -1153,7 +1274,7 @@ mod tests {
 
         let far = at(1_794_947_741 + 10 * 365 * 86_400);
         assert_eq!(
-            access_for(&state.record, None, far).tier,
+            access_for(&state.record, None, &Corroboration::default(), far).tier,
             Tier::Pro,
             "a perpetual key fell to Free after GRACE_DAYS"
         );
@@ -1197,8 +1318,8 @@ mod tests {
     #[test]
     fn an_old_or_unknown_source_marker_still_loads_pro() {
         // A record written before `Key` existed, or by a newer build that
-        // renamed a marker. The tier must survive; the marker never makes the
-        // record unreadable.
+        // renamed a marker. Development builds trust the record, so the tier
+        // survives; an unknown marker no longer reads as a purchase.
         for marker in ["store", "some-future-store", ""] {
             let text = format!(
                 r#"{{"pro":true,"source":"{marker}","checked_unix":null}}"#
@@ -1211,10 +1332,121 @@ mod tests {
             };
             state.refresh(None, at(1_794_947_741));
             assert_eq!(state.access.tier, Tier::Pro, "marker {marker:?}");
-            assert_ne!(state.access.source, Source::None, "marker {marker:?}");
         }
         assert_eq!(Source::parse(Some("store")), Source::Store);
         assert_eq!(Source::parse(Some("key")), Source::Key);
-        assert_eq!(Source::parse(Some("unheard-of")), Source::Store);
+        assert_eq!(Source::parse(Some("unheard-of")), Source::None);
+        assert_eq!(Source::parse(Some("")), Source::None);
+    }
+
+    fn pro_claims() -> Claims {
+        Claims {
+            subject: "someone@example.com".to_string(),
+            tier: Tier::Pro,
+            issued: None,
+            expires: None,
+            app: Some(APP_ID.to_string()),
+        }
+    }
+
+    #[test]
+    fn strict_access_ignores_an_uncorroborated_record() {
+        // A forged or legacy record, even one that calls itself a store
+        // receipt, grants nothing without independent evidence.
+        for marker in ["store", "key", "unheard-of", ""] {
+            let record = Record {
+                pro: true,
+                checked_unix: Some(2_000_000),
+                source: Some(marker.to_string()),
+                ..Record::default()
+            };
+            let access = resolve_access(
+                &record,
+                None,
+                &Corroboration::default(),
+                at(2_000_000),
+                true,
+            );
+            assert_eq!(access.tier, Tier::Free, "marker {marker:?}");
+            assert_eq!(access.source, Source::None, "marker {marker:?}");
+        }
+    }
+
+    #[test]
+    fn strict_access_grants_pro_from_a_verified_key_even_without_a_record() {
+        let record = Record::default();
+        let corroboration = Corroboration {
+            key: Some(pro_claims()),
+            store_authority: false,
+        };
+        let access = resolve_access(&record, None, &corroboration, at(2_000_000), true);
+        assert_eq!(access.tier, Tier::Pro);
+        assert_eq!(access.source, Source::Key);
+    }
+
+    #[test]
+    fn strict_access_honours_a_store_record_only_with_authority_inside_grace() {
+        let record = Record {
+            pro: true,
+            checked_unix: Some(2_000_000),
+            source: Some("store".to_string()),
+            ..Record::default()
+        };
+        let authority = Corroboration {
+            key: None,
+            store_authority: true,
+        };
+        let within = resolve_access(&record, None, &authority, at(2_000_000 + 86_400), true);
+        assert_eq!(within.tier, Tier::Pro);
+        assert_eq!(within.source, Source::Store);
+
+        // Outside the grace window the authority does not help.
+        let expired = resolve_access(
+            &record,
+            None,
+            &authority,
+            at(2_000_000 + 31 * 86_400),
+            true,
+        );
+        assert_eq!(expired.tier, Tier::Free);
+
+        // Without a Store authority the record is only a cache.
+        for marker in ["store", "key"] {
+            let mut record = record.clone();
+            record.source = Some(marker.to_string());
+            let absent = resolve_access(
+                &record,
+                None,
+                &Corroboration::default(),
+                at(2_000_000),
+                true,
+            );
+            assert_eq!(absent.tier, Tier::Free, "marker {marker:?}");
+        }
+    }
+
+    #[test]
+    fn strict_access_still_honours_the_local_opt_out() {
+        let record = Record {
+            force_free: true,
+            ..Record::default()
+        };
+        let corroboration = Corroboration {
+            key: Some(pro_claims()),
+            store_authority: true,
+        };
+        assert_eq!(
+            resolve_access(&record, None, &corroboration, at(0), true).tier,
+            Tier::Free
+        );
+    }
+
+    #[test]
+    fn the_shipped_path_requires_corroboration() {
+        // The single switch that separates the development and shipped paths.
+        assert_eq!(
+            TRUST_CACHED_RECORD,
+            cfg!(debug_assertions) || cfg!(test),
+        );
     }
 }

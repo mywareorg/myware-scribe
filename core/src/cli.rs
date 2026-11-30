@@ -143,6 +143,15 @@ pub fn run(args: &[String]) -> i32 {
         }
         mode = PipelineMode::AsrOnly;
     }
+    // Diarization is Pro on every other path, so the diagnostic must not be a
+    // loophole around the Free-tier gate.
+    if diarize_only && !license::tier_allows(tier, Feature::Diarization) {
+        eprintln!(
+            "{} is a Pro feature. Upgrade to Pro to run --diarize-only.",
+            Feature::Diarization.label()
+        );
+        return 1;
+    }
     if diarize_only {
         return diarize_only_run(&inputs, num_speakers);
     }

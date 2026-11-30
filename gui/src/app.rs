@@ -1366,6 +1366,9 @@ pub enum Message {
     KeyEmailChanged(String),
     RedeemKey,
     KeyRedeemed(Result<license::Record, String>),
+    /// Development-only; the variant and every path that emits or handles it
+    /// are compiled out of release builds.
+    #[cfg(debug_assertions)]
     ToggleTier,
     DownloadModels,
     CancelModelDownload,
@@ -4553,7 +4556,9 @@ impl App {
         )
     }
 
-    /// Development-only Free/Pro switch shown in the header.
+    /// Development-only Free/Pro switch shown in the header. Compiled out of
+    /// release builds: a shipped binary must have no tier override.
+    #[cfg(debug_assertions)]
     fn tier_toggle_button<'a>(&'a self, scheme: &Scheme) -> Element<'a, Message> {
         let label = if self.shows(license::Audience::ProOnly) {
             "Use Free"
@@ -6121,6 +6126,7 @@ impl App {
                 }
                 Task::none()
             }
+            #[cfg(debug_assertions)]
             Message::ToggleTier => {
                 let now = SystemTime::now();
                 if self.license.access.tier == license::Tier::Pro {
@@ -19660,8 +19666,11 @@ impl App {
         ]
         .spacing(theme::SPACE_SM)
         .align_y(iced::Alignment::Center);
-        // Development-only Free/Pro switch, beside the license button.
-        if cfg!(debug_assertions) {
+        // Development-only Free/Pro switch, beside the license button. It is
+        // compiled out of release builds, so no shipped binary can emit
+        // `Message::ToggleTier`.
+        #[cfg(debug_assertions)]
+        {
             header = header.push(self.tier_toggle_button(&scheme));
         }
         // Help ends the row in every build, so its right edge is the row's right
