@@ -73,8 +73,8 @@ is ever downloaded or installed automatically.
 
 - Only a token you paste at the paywall's **Use a token** triggers this; the
   sideload MSIX and portable archives activate Pro this way. Tokens are bought
-  at myware.org in packs of 1, 3 or 5, and each token carries two uses (one
-  Scribe, one Voice).
+  at myware.org in packs of 1, 3 or 5, and each token carries one use, so
+  unlocking both Scribe and Voice takes two tokens.
 - The app makes one POST to `https://myware.org/api/redeem` carrying the token,
   the email you used at checkout and the application id (`scribe`) — the
   purchase identifiers myware.org issued. It never carries audio, transcripts,

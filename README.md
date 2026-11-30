@@ -322,8 +322,8 @@ Store build asks `Windows.Services.Store` whether the durable `pro` add-on is
 owned and starts the purchase from the paywall's **Buy Pro**. Builds outside
 the Store — the sideload MSIX on the download page and the portable archives —
 show **Use a token** instead: tokens are bought at myware.org in packs of 1, 3
-or 5 for $50, $100 or $150, and each token carries two uses (one for Scribe,
-one for Voice). Pasting a token redeems it once against
+or 5 for $50, $100 or $150, and each token carries one use, so unlocking both
+Scribe and Voice takes two tokens. Pasting a token redeems it once against
 `https://myware.org/api/redeem`; the returned licence document is verified
 offline against an Ed25519 key compiled into the build, so activation is the
 only network step. Entitlement lives in `license.json` beside the settings and
