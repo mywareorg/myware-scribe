@@ -1,4 +1,6 @@
-# Pipelines run on push to the default branch, on merge request and on tag.
+# Build jobs run on merge request and on tag only. A push to the default branch
+# does not build (frequent pushes must not burn runner capacity); `pages` still
+# publishes, and the model-publish jobs stay manual.
 #
 # Two build jobs, one per platform. A push or merge request that touches only
 # docs or artwork does not trigger them (`changes:` below); a tag always builds
@@ -44,11 +46,10 @@ windows-build:
   interruptible: true
   resource_group: windows-build
   rules:
-    # A push to the work branch costs nothing; the merge request is the gate.
+    # A push to the work branch costs nothing; the merge request is the gate,
+    # and the default branch does not build at all: a tag is the release.
     - if: $CI_COMMIT_TAG
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-      changes: *build-changes
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
       changes: *build-changes
   script:
     # gui/Cargo.toml pulls myware-ui as a pinned git dependency, and so does
@@ -82,8 +83,6 @@ linux-build:
   rules:
     - if: $CI_COMMIT_TAG
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
-      changes: *build-changes
-    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
       changes: *build-changes
   variables:
     MYWARE_SCRIBE_LICENCE_PUBKEY: "11a1ac6317afb8a5fbb53d47933a24b7dac94138b9b76b662ddfd479d6040cb6"
