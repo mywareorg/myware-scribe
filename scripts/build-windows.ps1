@@ -240,6 +240,7 @@ if (Test-Path variable:PSNativeCommandUseErrorActionPreference) {
 }
 
 . (Join-Path $PSScriptRoot "windows-env.ps1")
+. (Join-Path $PSScriptRoot "sign-azure.ps1")
 
 # The gpu feature compiles whisper against Vulkan. The SDK is only needed to
 # compile: at run time ggml loads vulkan-1.dll from the graphics driver and
@@ -486,12 +487,17 @@ function Invoke-Wack {
 $scriptDir = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path -Parent $MyInvocation.MyCommand.Path }
 $root = Split-Path -Parent $scriptDir
 
+# Azure Trusted Signing is opt-in: it is on only when all six variables are set.
+# Deciding once here lets the -Sideload and -Wack guards accept an Azure-signed
+# build, which has no local .pfx to point -CertificatePath at.
+$azureSigning = Test-AzureSigningConfigured
+
 # The sideload package is the one buyers install from the download page. It is
 # signed with a self-signed certificate and asks for a key, so the key must be
 # baked in or Unlock Pro cannot verify anything.
 if ($Sideload) { $Msix = $true }
-if ($Sideload -and -not $CertificatePath) {
-    throw "-Sideload needs -Sign -CertificatePath: an unsigned MSIX cannot be installed, and this is the download-page package. Create one with .\scripts\make-test-cert.ps1."
+if ($Sideload -and -not $CertificatePath -and -not $azureSigning) {
+    throw "-Sideload needs a signature: pass -Sign -CertificatePath, or configure Azure Trusted Signing. An unsigned MSIX cannot be installed, and this is the download-page package. Create a certificate with .\scripts\make-test-cert.ps1."
 }
 if ($LicencePubkey) { $env:MYWARE_SCRIBE_LICENCE_PUBKEY = $LicencePubkey }
 $licenceKey = $env:MYWARE_SCRIBE_LICENCE_PUBKEY
@@ -842,6 +848,20 @@ try {
         }
     }
 
+    # Azure Trusted Signing signs the executables while they are loose in the
+    # staging folder. signtool rewrites the file, so signing after the zip would
+    # describe bytes that are no longer inside it. With the six variables unset
+    # this branch never runs and the build is the unsigned local one as before;
+    # the notice says so once, without making an unconfigured signer look wrong.
+    if ($azureSigning) {
+        Invoke-AzureSigning -Files @(
+            (Join-Path $stage "myware-scribe.exe"),
+            (Join-Path $stage "myware-summarize.exe")
+        ) -Description "MyWare Scribe $releaseVersion"
+    } else {
+        Write-AzureSigningFallbackNotice
+    }
+
     $zip = Join-Path $outRoot "$artifactName.zip"
     if (-not $NoZip) {
         Write-Step "Writing $zip"
@@ -891,7 +911,13 @@ try {
             throw "Packing returned without producing $msixPath"
         }
 
-        if ($Sign -or $CertificatePath) {
+        if ($azureSigning) {
+            # Azure signs the finished package, not the layout: the dlib signs
+            # the file signtool is handed, and the package is a new artefact.
+            # No publisher check here; the certificate profile's validated
+            # identity is the operator's contract, not this script's.
+            Invoke-AzureSigning -Files @($msixPath) -Description "MyWare Scribe $releaseVersion"
+        } elseif ($Sign -or $CertificatePath) {
             if (-not $CertificatePath) {
                 throw "-Sign needs -CertificatePath pointing at a .pfx"
             }
@@ -918,8 +944,8 @@ try {
         }
 
         if ($Wack) {
-            if (-not $CertificatePath) {
-                throw "-Wack needs a signed package; pass -Sign -CertificatePath as well"
+            if (-not $CertificatePath -and -not $azureSigning) {
+                throw "-Wack needs a signed package; pass -Sign -CertificatePath, or configure Azure Trusted Signing"
             }
             Invoke-Wack -Msix $msixPath -ReportPath (Join-Path $outRoot "$artifactName-wack.xml")
         }

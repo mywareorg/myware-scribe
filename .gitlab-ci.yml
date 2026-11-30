@@ -42,6 +42,26 @@ windows-build:
   stage: build
   # Runner requirement: a Windows runner carrying the `windows` tag, with the
   # MSVC toolchain, PowerShell and the Rust toolchain.
+  #
+  # Optional Azure Trusted Signing (Microsoft "Artifact Signing"). When all six
+  # variables below are masked CI/CD variables on this runner, build-windows.ps1
+  # signs the staged executables before they are zipped, and the job fails if
+  # the sign or verify step fails. When any one of them is missing it signs
+  # nothing, fails for nothing, and the zip carries the same unsigned binary it
+  # always did. The switch lives in scripts/sign-azure.ps1.
+  #
+  # Provisioning, once, before the variables exist:
+  #   1. An Azure subscription with a Trusted Signing (Artifact Signing) account
+  #      and a certificate profile. The profile's organisation identity must
+  #      complete validation first (days to weeks), so start it early.
+  #   2. An Entra app registration with a client secret, granted the
+  #      "Artifact Signing Certificate Profile Signer" role on that account.
+  #   3. The Trusted Signing Client Tools on the runner:
+  #      winget install -e --id Microsoft.Azure.TrustedSigningClientTools
+  #   4. Masked variables: AZURE_TENANT_ID, AZURE_CLIENT_ID,
+  #      AZURE_CLIENT_SECRET, AZURE_CODESIGN_ENDPOINT,
+  #      AZURE_CODESIGN_ACCOUNT, AZURE_CODESIGN_PROFILE. AZURE_CODESIGN_DLIB is
+  #      optional and only moves the x64 dlib off its default install path.
   tags: [windows]
   interruptible: true
   resource_group: windows-build

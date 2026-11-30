@@ -1,16 +1,18 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-Sign a built MSIX with a local code-signing certificate.
+Sign a built MSIX with a local code-signing certificate or Azure Trusted Signing.
 
 .DESCRIPTION
 build-windows.ps1 -Sign already signs the package it produces; this script is
 for signing one that already exists, such as a package from an earlier build
 or one that came out of make-msix.ps1 directly.
 
-The certificate must have a private key, and its subject must match the
-Publisher in the manifest exactly. make-test-cert.ps1 creates a suitable
-self-signed certificate and trusts it for this user.
+When all six AZURE_* signing variables are set, the package is signed through
+Azure Trusted Signing and no .pfx is needed (see sign-azure.ps1). Otherwise the
+local certificate is used: it must have a private key, and its subject must
+match the Publisher in the manifest exactly. make-test-cert.ps1 creates a
+suitable self-signed certificate and trusts it for this user.
 
 The Store ignores local signatures and re-signs submitted packages, so the
 result only matters for Add-AppxPackage and the Windows App Certification Kit.
@@ -43,6 +45,7 @@ if (-not $PSBoundParameters.ContainsKey("Password")) {
 }
 
 . (Join-Path $PSScriptRoot "windows-env.ps1")
+. (Join-Path $PSScriptRoot "sign-azure.ps1")
 
 $root = Split-Path -Parent $PSScriptRoot
 
@@ -70,66 +73,75 @@ if ($Msix) {
     }
 }
 
-$certificate = Resolve-RepoPath $PfxPath
-if (-not (Test-Path $certificate)) {
-    throw "Certificate not found: $certificate (create one with .\scripts\make-test-cert.ps1)"
-}
+$certificate = $null
+if (Test-AzureSigningConfigured) {
+    # Azure Trusted Signing signs the finished package itself; there is no local
+    # certificate, so the .pfx defaults below do not apply.
+    Invoke-AzureSigning -Files @($package) -Description "MyWare Scribe"
+} else {
+    Write-AzureSigningFallbackNotice
 
-$signtool = Resolve-SdkTool -Name "signtool.exe"
-if (-not $signtool) {
-    throw "signtool.exe was not found. Install the Windows 10/11 SDK."
-}
+    $certificate = Resolve-RepoPath $PfxPath
+    if (-not (Test-Path $certificate)) {
+        throw "Certificate not found: $certificate (create one with .\scripts\make-test-cert.ps1)"
+    }
 
-$arguments = @("sign", "/fd", "SHA256", "/f", $certificate)
-if ($Password) { $arguments += @("/p", $Password) }
-if ($TimestampUrl) { $arguments += @("/tr", $TimestampUrl, "/td", "SHA256") }
-$arguments += $package
+    $signtool = Resolve-SdkTool -Name "signtool.exe"
+    if (-not $signtool) {
+        throw "signtool.exe was not found. Install the Windows 10/11 SDK."
+    }
 
-Write-Step "Signing $(Split-Path $package -Leaf)"
+    $arguments = @("sign", "/fd", "SHA256", "/f", $certificate)
+    if ($Password) { $arguments += @("/p", $Password) }
+    if ($TimestampUrl) { $arguments += @("/tr", $TimestampUrl, "/td", "SHA256") }
+    $arguments += $package
 
-# signtool reports its diagnosis on stderr, and PowerShell 5.1 turns a native
-# command's stderr into a terminating error as soon as it is merged into the
-# pipeline. Redirect both streams to files so the message survives to be read
-# and matched against the known failures below.
-$log = Join-Path $root "sign-msix.log"
-$stdoutFile = "$log.out"
-$stderrFile = "$log.err"
-Remove-Item $log, $stdoutFile, $stderrFile -Force -ErrorAction SilentlyContinue
+    Write-Step "Signing $(Split-Path $package -Leaf)"
 
-$startArgs = @{
-    FilePath               = $signtool
-    NoNewWindow            = $true
-    Wait                   = $true
-    PassThru               = $true
-    RedirectStandardOutput = $stdoutFile
-    RedirectStandardError  = $stderrFile
-    ArgumentList           = @($arguments | ForEach-Object {
-        $argument = [string]$_
-        if ($argument -match '[\s"]') {
-            '"' + ($argument -replace '"', '\"') + '"'
-        } else {
-            $argument
-        }
-    })
-}
-$child = Start-Process @startArgs
-$exitCode = $child.ExitCode
+    # signtool reports its diagnosis on stderr, and PowerShell 5.1 turns a native
+    # command's stderr into a terminating error as soon as it is merged into the
+    # pipeline. Redirect both streams to files so the message survives to be read
+    # and matched against the known failures below.
+    $log = Join-Path $root "sign-msix.log"
+    $stdoutFile = "$log.out"
+    $stderrFile = "$log.err"
+    Remove-Item $log, $stdoutFile, $stderrFile -Force -ErrorAction SilentlyContinue
 
-$lines = @()
-foreach ($file in @($stdoutFile, $stderrFile)) {
-    if (Test-Path $file) { $lines += @(Get-Content -Path $file) }
-}
-$lines | Tee-Object -FilePath $log | Out-Host
+    $startArgs = @{
+        FilePath               = $signtool
+        NoNewWindow            = $true
+        Wait                   = $true
+        PassThru               = $true
+        RedirectStandardOutput = $stdoutFile
+        RedirectStandardError  = $stderrFile
+        ArgumentList           = @($arguments | ForEach-Object {
+            $argument = [string]$_
+            if ($argument -match '[\s"]') {
+                '"' + ($argument -replace '"', '\"') + '"'
+            } else {
+                $argument
+            }
+        })
+    }
+    $child = Start-Process @startArgs
+    $exitCode = $child.ExitCode
 
-if ($exitCode -ne 0) {
-    if (($lines -join "`n") -match "PFX password is not correct") {
-        throw @"
+    $lines = @()
+    foreach ($file in @($stdoutFile, $stderrFile)) {
+        if (Test-Path $file) { $lines += @(Get-Content -Path $file) }
+    }
+    $lines | Tee-Object -FilePath $log | Out-Host
+
+    if ($exitCode -ne 0) {
+        if (($lines -join "`n") -match "PFX password is not correct") {
+            throw @"
 signtool rejected the password for $certificate.
 Pass the real one with -Password '<password>', or set MYWARE_TEST_PFX_PASSWORD.
 "myware-test" is only the default of .\scripts\make-test-cert.ps1.
 "@
+        }
+        throw "signtool failed with exit code $exitCode (output in $log)"
     }
-    throw "signtool failed with exit code $exitCode (output in $log)"
 }
 
 # signtool can exit 0 without leaving a signature, so read the result back
@@ -153,4 +165,8 @@ switch ($signature.Status) {
 Write-Host ""
 Write-Host "Signed" -ForegroundColor Green
 Write-Host "  Package:     $package"
-Write-Host "  Certificate: $certificate"
+if ($certificate) {
+    Write-Host "  Certificate: $certificate"
+} else {
+    Write-Host "  Certificate: Azure Trusted Signing"
+}
