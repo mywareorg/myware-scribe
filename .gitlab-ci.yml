@@ -56,8 +56,8 @@ windows-build:
   #      complete validation first (days to weeks), so start it early.
   #   2. An Entra app registration with a client secret, granted the
   #      "Artifact Signing Certificate Profile Signer" role on that account.
-  #   3. The Trusted Signing Client Tools on the runner:
-  #      winget install -e --id Microsoft.Azure.TrustedSigningClientTools
+  #   3. The Artifact Signing Client Tools on the runner:
+  #      winget install -e --id Microsoft.Azure.ArtifactSigningClientTools
   #   4. Masked variables: AZURE_TENANT_ID, AZURE_CLIENT_ID,
   #      AZURE_CLIENT_SECRET, AZURE_CODESIGN_ENDPOINT,
   #      AZURE_CODESIGN_ACCOUNT, AZURE_CODESIGN_PROFILE. AZURE_CODESIGN_DLIB is

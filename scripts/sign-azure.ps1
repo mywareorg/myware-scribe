@@ -25,7 +25,7 @@ Required (masked CI/CD variables on the Windows runner):
   AZURE_CODESIGN_PROFILE  CertificateProfileName
 Optional:
   AZURE_CODESIGN_DLIB     path to the x64 Azure.CodeSigning.Dlib.dll; defaults
-                          to the Trusted Signing Client Tools install location
+                          to the Artifact Signing Client Tools install location
 
 Provisioning, once, before the variables exist:
   1. An Azure subscription with a Trusted Signing (Artifact Signing) account and
@@ -33,8 +33,8 @@ Provisioning, once, before the variables exist:
      validation first, which takes days to weeks, so start it early.
   2. An Entra app registration with a client secret, granted the "Artifact
      Signing Certificate Profile Signer" role on the signing account.
-  3. The Trusted Signing Client Tools on the runner:
-     winget install -e --id Microsoft.Azure.TrustedSigningClientTools
+  3. The Artifact Signing Client Tools on the runner:
+     winget install -e --id Microsoft.Azure.ArtifactSigningClientTools
   4. The six variables above as masked CI/CD variables. Mark all six Protected,
      and protect main and the v* tag pattern: protected variables inject only on
      protected refs, so merge-request builds sign nothing and only main and tags
@@ -79,10 +79,14 @@ $AzureRequiredVariables = @(
     "AZURE_CODESIGN_PROFILE"
 )
 
-# The client tools MSI installs the dlib under Public Documents so every user of
-# the machine shares it. AZURE_CODESIGN_DLIB exists only for a runner that put
-# it somewhere else.
-$AzureDefaultDlib = "C:\Users\Public\Documents\MicrosoftTrustedSigningClientTools\Azure.CodeSigning.Dlib.dll"
+# The Artifact Signing client tools install the dlib per user, under
+# LOCALAPPDATA; the older Trusted Signing package left one shared copy under
+# Public Documents. Both are probed, so either install satisfies the runner.
+# AZURE_CODESIGN_DLIB exists only for a runner that put it somewhere else.
+$AzureDlibCandidates = @(
+    (Join-Path $env:LOCALAPPDATA "Microsoft\MicrosoftArtifactSigningClientTools\Azure.CodeSigning.Dlib.dll"),
+    "C:\Users\Public\Documents\MicrosoftTrustedSigningClientTools\Azure.CodeSigning.Dlib.dll"
+)
 
 # Microsoft's public timestamp authority. A timestamp keeps signatures valid
 # after the short-lived Azure certificate expires.
@@ -158,9 +162,14 @@ function Invoke-AzureSigning {
         throw "Azure Trusted Signing is only partly configured; missing: $($missing -join ', '). Unset all six variables to fall back to the existing signing, or set them all."
     }
 
-    $dlib = if ($env:AZURE_CODESIGN_DLIB) { $env:AZURE_CODESIGN_DLIB } else { $AzureDefaultDlib }
-    if (-not (Test-Path -LiteralPath $dlib)) {
-        throw "The Azure Trusted Signing dlib was not found at $dlib. Install the client tools (winget install -e --id Microsoft.Azure.TrustedSigningClientTools), or point AZURE_CODESIGN_DLIB at Azure.CodeSigning.Dlib.dll."
+    $dlib = if ($env:AZURE_CODESIGN_DLIB) {
+        $env:AZURE_CODESIGN_DLIB
+    } else {
+        @($AzureDlibCandidates | Where-Object { Test-Path -LiteralPath $_ }) |
+            Select-Object -First 1
+    }
+    if (-not $dlib -or -not (Test-Path -LiteralPath $dlib)) {
+        throw "The Azure Trusted Signing dlib was not found at $dlib. Install the client tools (winget install -e --id Microsoft.Azure.ArtifactSigningClientTools), or point AZURE_CODESIGN_DLIB at Azure.CodeSigning.Dlib.dll."
     }
 
     # The x64 dlib is loaded into the signtool process, so signtool must be the
