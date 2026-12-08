@@ -40,8 +40,24 @@ stages: [build]
 
 windows-build:
   stage: build
-  # Runner requirement: a Windows runner carrying the `windows` tag, with the
-  # MSVC toolchain, PowerShell and the Rust toolchain.
+  # Runner: GitLab.com's hosted Windows runner (Beta — "not recommended for
+  # production workloads"). The image is Windows Server 2022 and its toolset is
+  # not guaranteed: this job wants the MSVC toolchain (cl.exe/link.exe),
+  # PowerShell, Rust, CMake and Ninja (used to compile whisper.cpp/ggml), and
+  # libclang (llama-cpp-sys-2 and whisper-rs-sys generate bindings with bindgen;
+  # whisper has a bundled fallback, llama.cpp does not). The image is bare where
+  # it matters — the hosted Windows image has been observed without cargo — so
+  # ci-windows-bootstrap.ps1 inventories it and installs Rust, the VS Build Tools
+  # and LLVM when they are absent;
+  # windows-env.ps1 fetches what it can at build time (Ensure-SherpaDlls
+  # downloads a standalone 7-Zip extractor when neither 7-Zip nor Git's bzip2 is
+  # present). In the beta the shared compute-minute quota applies in the same
+  # manner as Linux runners, and a fresh VM takes ~5 minutes to provision: a
+  # pending start is normal, a job dead at 0 s with no runner is not. The VM is
+  # not a docker executor — `image:` and `services:` do not work here. If
+  # `saas-windows-medium-amd64` is rejected and the job sits with no runner, the
+  # older `shared-windows`/`windows` tag pair from the beta docs is the
+  # fallback.
   #
   # Optional Azure Trusted Signing (Microsoft "Artifact Signing"). When all six
   # variables below are masked CI/CD variables on this runner, build-windows.ps1
@@ -56,7 +72,9 @@ windows-build:
   #      complete validation first (days to weeks), so start it early.
   #   2. An Entra app registration with a client secret, granted the
   #      "Artifact Signing Certificate Profile Signer" role on that account.
-  #   3. The Artifact Signing Client Tools on the runner:
+  #   3. The Artifact Signing Client Tools. On the hosted image `winget` may be
+  #      absent and any install is per-run work; if so, install from the Client
+  #      Tools MSI and point AZURE_CODESIGN_DLIB at Azure.CodeSigning.Dlib.dll:
   #      winget install -e --id Microsoft.Azure.ArtifactSigningClientTools
   #   4. Masked variables: AZURE_TENANT_ID, AZURE_CLIENT_ID,
   #      AZURE_CLIENT_SECRET, AZURE_CODESIGN_ENDPOINT,
@@ -65,7 +83,7 @@ windows-build:
   #      Mark all six Protected, and protect main and the v* tag pattern:
   #      protected variables inject only on protected refs, so merge-request
   #      builds sign nothing and only main and tags get a production signature.
-  tags: [windows]
+  tags: [saas-windows-medium-amd64]
   interruptible: true
   resource_group: windows-build
   rules:
@@ -75,9 +93,15 @@ windows-build:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       changes: *build-changes
   script:
+    # Inventory the image and install what it lacks (Rust, VS Build Tools,
+    # LLVM). The PATH line below runs in the runner's own session, so the
+    # powershell child after it inherits rustup's install path.
+    - powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/ci-windows-bootstrap.ps1
+    - '$env:Path = "$env:USERPROFILE\.cargo\bin;$env:Path"'
     # gui/Cargo.toml pulls myware-ui as a pinned git dependency, and so does
     # the Linux build; a plain `cargo` fetch resolves it, so no sibling clone.
     # The release tests run here: build-windows.ps1 runs them unless -SkipTests.
+    # No -Msix/-Sideload: this job emits the portable zip, not the MSIX.
     - powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/build-windows.ps1
   artifacts:
     when: always
@@ -87,10 +111,14 @@ windows-build:
       - dist/*.sha256
       - build-windows.log
 
-# Runner requirement: a Linux runner carrying the `linux` tag, x86_64, with
-# bash, cmake and clang for the sherpa-onnx and whisper.cpp static libraries,
-# and a Rust toolchain that includes the clippy component (`cargo lint` is
-# `clippy --workspace --all-targets`, per .cargo/config.toml).
+# Runner: the hosted Linux docker runner, untagged, because `tags: [linux]`
+# matched no runner on this instance and every job that carried it died at 0 s.
+# The image needs ALSA, xkbcommon and Wayland development libraries (cpal and
+# the iced window build against them), CMake, clang and libclang-dev
+# (sherpa-onnx, whisper.cpp and llama.cpp are built from source, and
+# llama-cpp-sys-2 always runs bindgen), and a Rust toolchain with the
+# clippy component (`cargo lint` is `clippy --workspace --all-targets`, per
+# .cargo/config.toml); the first script lines install exactly that.
 #
 # Baked licence key: MYWARE_SCRIBE_LICENCE_PUBKEY is set below to the shipping
 # public key, the same value as core/src/license.rs LICENCE_PUBKEY_DEFAULT and
@@ -100,7 +128,7 @@ windows-build:
 # binary-grep check prove that key is in the artefact.
 linux-build:
   stage: build
-  tags: [linux]
+  image: rust:1-bookworm
   interruptible: true
   resource_group: linux-build
   rules:
@@ -110,6 +138,12 @@ linux-build:
   variables:
     MYWARE_SCRIBE_LICENCE_PUBKEY: "11a1ac6317afb8a5fbb53d47933a24b7dac94138b9b76b662ddfd479d6040cb6"
   script:
+    # The rust image carries cargo and the C/C++ toolchain; the rest is what the
+    # static builds and the GUI need. clippy is a rustup component, not an apt
+    # package, and `cargo lint` fails without it.
+    - apt-get update
+    - apt-get install -y --no-install-recommends pkg-config cmake clang libclang-dev libasound2-dev libxkbcommon-dev libwayland-dev bzip2 curl ca-certificates
+    - rustup component add clippy
     - cargo lint
     - cargo test --workspace
     # Builds both binaries, verifies the licence key is in the binary, then
