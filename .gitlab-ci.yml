@@ -1,3 +1,4 @@
+# Smoke: first run on the hosted runners. Merge or close at will.
 # Build jobs run on merge request and on tag only. A push to the default branch
 # does not build (frequent pushes must not burn runner capacity); `pages` still
 # publishes, and the model-publish jobs stay manual.
