@@ -1259,6 +1259,18 @@ mod tests {
     }
 
     #[test]
+    fn the_default_key_is_the_one_published_in_the_store_contract() {
+        // myware-store/docs/licensing.md "Key management" publishes this key, and the
+        // deployed LICENCE_PRIVATE_KEY was verified to be its private half on
+        // 2026-12-14. Rotating the contract key means changing this pin in every app
+        // in lockstep — a failure here is drift, not noise.
+        assert_eq!(
+            LICENCE_PUBKEY_DEFAULT,
+            "11a1ac6317afb8a5fbb53d47933a24b7dac94138b9b76b662ddfd479d6040cb6"
+        );
+    }
+
+    #[test]
     fn a_document_without_a_seam_is_not_a_licence() {
         assert!(verify("subject = \"x\"\n", None, 0).is_err());
     }
