@@ -21,3 +21,6 @@
   committing. `cargo lint-strict` is the same command with `-D warnings`, which
   this crate does not pass yet: there is a backlog from the years it was not
   part of the routine.
+- A filtered `cargo test <filter>` is a false pass without `-p`: this workspace
+  sets `default-members = ["gui"]`, so a bare run executes 0 tests and exits 0.
+  Pass `-p myware-scribe-core` to reach the core tests.
