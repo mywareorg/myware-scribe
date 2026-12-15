@@ -131,10 +131,16 @@ windows-build:
   # MAX_PATH guard in build-windows.ps1 is gated on $useGpu and protects
   # ggml\src\ggml-vulkan\vulkan-shaders-gen-..., about 216 characters below
   # the root. A local -Gpu build must keep passing -TargetDir C:\hb.
+  variables:
+    # LLVM installs here so the cache can keep it. 300 MB and ~8 minutes of every
+    # run were being spent on a directory cache: paths cannot reach. Forward
+    # slashes are fine: Test-Path and Join-Path accept them on Windows.
+    LIBCLANG_PATH: "$CI_PROJECT_DIR/llvm/bin"
   cache:
     key: windows-target
     paths:
       - t
+      - llvm
     policy: pull-push
   interruptible: true
   resource_group: windows-build

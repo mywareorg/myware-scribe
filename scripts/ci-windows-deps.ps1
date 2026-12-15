@@ -62,6 +62,13 @@ function Find-LibClang {
     $programFiles = ${env:ProgramFiles}
     if (-not $programFiles) { $programFiles = "C:\Program Files" }
     $programW6432 = ${env:ProgramW6432}
+    # LIBCLANG_PATH first, mirroring Resolve-LibClang in windows-env.ps1. CI sets
+    # it to <repo>\llvm\bin so the install lands inside the project and GitLab can
+    # cache it. Checked before the system locations or a leftover system LLVM
+    # would shadow the cached copy and quietly cost those minutes back.
+    if ($env:LIBCLANG_PATH -and (Test-Path (Join-Path $env:LIBCLANG_PATH "libclang.dll"))) {
+        return $env:LIBCLANG_PATH
+    }
     $candidates = @(
         (Join-Path $programFiles "LLVM\bin"),
         "C:\Program Files\LLVM\bin"
@@ -138,10 +145,20 @@ if (-not $libClang) {
     } else {
         # winget is absent on some hosted images. The standalone installer is
         # the same distribution and is the only reliable path without it.
-        Say "libclang not found and winget is absent; installing LLVM from the Windows release installer (~300 MB)"
+        $llvmRoot = if ($env:LIBCLANG_PATH) { Split-Path $env:LIBCLANG_PATH -Parent } else { $null }
+        if ($llvmRoot) {
+            Say "libclang not found and winget is absent; installing LLVM into $llvmRoot so the CI cache can keep it (~300 MB)"
+        } else {
+            Say "libclang not found and winget is absent; installing LLVM from the Windows release installer (~300 MB)"
+        }
         $exe = Join-Path $env:TEMP 'LLVM-win64.exe'
         Invoke-WebRequest -UseBasicParsing -Uri 'https://github.com/llvm/llvm-project/releases/download/llvmorg-18.1.8/LLVM-18.1.8-win64.exe' -OutFile $exe
-        & $exe /S | Out-Host
+        # /D= is NSIS's install directory. It must be the last argument and must
+        # not be quoted, which is why it is concatenated rather than passed as its
+        # own token. If a future installer ignores /D= the build still works: it
+        # lands in Program Files and Find-LibClang finds it there -- the cost is
+        # only that the install is not cached, and the line below says which.
+        if ($llvmRoot) { & $exe /S /D=$llvmRoot | Out-Host } else { & $exe /S | Out-Host }
     }
     # The installers can return a non-zero code for a directory that is already
     # up to date, so prove the file is there rather than trusting the exit code.
@@ -150,4 +167,5 @@ if (-not $libClang) {
         throw "libclang.dll is still missing after installing LLVM; llama-cpp-sys-2 cannot run bindgen without it."
     }
 }
-Say "libclang: $libClang"
+$cached = if ($env:LIBCLANG_PATH -and ($libClang -eq $env:LIBCLANG_PATH)) { "cached" } else { "system" }
+Say "libclang: $libClang ($cached)"
