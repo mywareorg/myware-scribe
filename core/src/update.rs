@@ -20,8 +20,7 @@ pub const CURRENT_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const DOWNLOAD_URL: &str = "https://myware.org/download";
 
 /// The canonical transport failure from ADR 0004.
-const TRANSPORT_FAILURE: &str =
-    "Could not reach myware.org. Check your connection and try again.";
+const TRANSPORT_FAILURE: &str = "Could not reach myware.org. Check your connection and try again.";
 /// The canonical timeout failure from ADR 0004.
 const TIMEOUT_FAILURE: &str =
     "The store did not answer in time. Check your connection and try again.";
@@ -183,9 +182,7 @@ mod tests {
 
     #[test]
     fn the_same_version_is_latest() {
-        let text = format!(
-            r#"{{ "apps": {{ "scribe": {{ "version": "{CURRENT_VERSION}" }} }} }}"#
-        );
+        let text = format!(r#"{{ "apps": {{ "scribe": {{ "version": "{CURRENT_VERSION}" }} }} }}"#);
         assert_eq!(from_manifest(&text), Outcome::Latest);
     }
 

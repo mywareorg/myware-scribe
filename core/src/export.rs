@@ -314,9 +314,11 @@ fn render_markdown(cues: &[Cue], duration: Option<f32>) -> String {
         let speaker = escape_markdown(&cue.speaker);
         let text = escape_markdown(&cue.text);
         match (speaker.is_empty(), cue.start) {
-            (true, Some(start)) => {
-                out.push_str(&format!("**{}**\n\n{}\n\n", clock_timestamp(start, use_hours), text))
-            }
+            (true, Some(start)) => out.push_str(&format!(
+                "**{}**\n\n{}\n\n",
+                clock_timestamp(start, use_hours),
+                text
+            )),
             (true, None) => out.push_str(&format!("{text}\n\n")),
             (false, Some(start)) => out.push_str(&format!(
                 "**{speaker}** — {}\n\n{}\n\n",
@@ -594,15 +596,7 @@ mod tests {
         let dir = temp_dir("json-short");
         let path = dir.join("out.json");
         let cues = cues_from_text("[00:05] SPEAKER 1: short\n");
-        write(
-            &path,
-            ExportFormat::Json,
-            "",
-            &cues,
-            &[],
-            Some(60.0),
-        )
-        .unwrap();
+        write(&path, ExportFormat::Json, "", &cues, &[], Some(60.0)).unwrap();
         let value: Value = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(value["lines"][0]["time"], "00:05");
         let _ = fs::remove_dir_all(&dir);
@@ -647,7 +641,10 @@ mod tests {
             start: Some(0.0),
             end: Some(6.0),
             speaker: "A".to_string(),
-            text: (0..12).map(|index| format!("w{index}")).collect::<Vec<_>>().join(" "),
+            text: (0..12)
+                .map(|index| format!("w{index}"))
+                .collect::<Vec<_>>()
+                .join(" "),
             words,
         }];
         write(&path, ExportFormat::Srt, "", &cues, &[], Some(10.0)).unwrap();

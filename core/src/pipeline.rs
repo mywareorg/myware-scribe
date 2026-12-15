@@ -33,8 +33,12 @@ fn producer() -> String {
 /// callers that do not want the extra file can set the environment variable to
 /// `0`, `false`, `off` or `no`.
 fn manifest_enabled() -> bool {
-    !crate::env_compat("MYWARE_SCRIBE_MANIFEST", "TRANSIEL_MANIFEST")
-        .is_some_and(|value| matches!(value.to_ascii_lowercase().as_str(), "0" | "false" | "off" | "no"))
+    !crate::env_compat("MYWARE_SCRIBE_MANIFEST", "TRANSIEL_MANIFEST").is_some_and(|value| {
+        matches!(
+            value.to_ascii_lowercase().as_str(),
+            "0" | "false" | "off" | "no"
+        )
+    })
 }
 
 fn unix_now() -> u64 {
@@ -517,8 +521,14 @@ fn segment_lines(
         return vec![whole()];
     }
 
-    let mut groups: Vec<(Option<usize>, String, f32, f32, usize, Vec<(f32, f32, String)>)> =
-        Vec::new();
+    let mut groups: Vec<(
+        Option<usize>,
+        String,
+        f32,
+        f32,
+        usize,
+        Vec<(f32, f32, String)>,
+    )> = Vec::new();
     for token in &segment.tokens {
         let start = clip.start + token.start;
         let end = clip.start + token.end;
@@ -817,8 +827,8 @@ fn finish_diarization(
                 if cancelled() {
                     break;
                 }
-                let fraction = (progress.load(Ordering::Relaxed) as f32 / 1_000_000.0)
-                    .clamp(0.0, 1.0);
+                let fraction =
+                    (progress.load(Ordering::Relaxed) as f32 / 1_000_000.0).clamp(0.0, 1.0);
                 emit(Event::Stage {
                     stage: "diarization".to_string(),
                     label: "Finishing speaker labels".to_string(),
@@ -1351,8 +1361,8 @@ pub fn run(opts: &PipelineOptions, emit: &mut dyn FnMut(Event)) {
                     };
                     let handle = std::thread::spawn(move || {
                         let started = Instant::now();
-                        let raw = session
-                            .run_with_progress(audio.as_slice(), Some(progress_for_thread));
+                        let raw =
+                            session.run_with_progress(audio.as_slice(), Some(progress_for_thread));
                         // A collapsed turn is the failure that survives the
                         // clustering: one speaker is credited with a stretch
                         // that holds both. Splitting it by embedding drift is
@@ -1361,10 +1371,8 @@ pub fn run(opts: &PipelineOptions, emit: &mut dyn FnMut(Event)) {
                             if !diarize::split_enabled() {
                                 return Ok(turns);
                             }
-                            let embedder = diarize::Embedder::new(
-                                &crate::models::embedding_model(),
-                                None,
-                            )?;
+                            let embedder =
+                                diarize::Embedder::new(&crate::models::embedding_model(), None)?;
                             Ok(diarize::split_long_turns(
                                 turns,
                                 audio.as_slice(),
@@ -1608,20 +1616,14 @@ pub fn run(opts: &PipelineOptions, emit: &mut dyn FnMut(Event)) {
             } else {
                 DECODE_DONE
             };
-            let (raw, elapsed) = match finish_diarization(
-                job,
-                emit,
-                &is_cancelled,
-                &cache_keys,
-                false,
-                None,
-            ) {
-                (Ok(turns), elapsed) => (turns, elapsed),
-                (Err(message), _) => {
-                    fail(emit, message);
-                    continue;
-                }
-            };
+            let (raw, elapsed) =
+                match finish_diarization(job, emit, &is_cancelled, &cache_keys, false, None) {
+                    (Ok(turns), elapsed) => (turns, elapsed),
+                    (Err(message), _) => {
+                        fail(emit, message);
+                        continue;
+                    }
+                };
             diarize_seconds = elapsed;
             diarized_at = Instant::now();
             let (resolved, count) = resolve_and_emit_turns(
@@ -1864,8 +1866,8 @@ pub fn run(opts: &PipelineOptions, emit: &mut dyn FnMut(Event)) {
             opts.num_speakers,
             opts.normalize,
         );
-        let mut manifest = manifest_enabled
-            .then(|| crate::versions::read_or_new(&manifest_path, input));
+        let mut manifest =
+            manifest_enabled.then(|| crate::versions::read_or_new(&manifest_path, input));
         if let Some(manifest) = manifest.as_mut() {
             if manifest.asset.audio_hash.is_none() {
                 manifest.asset.audio_hash = manifest_hash.clone();

@@ -332,9 +332,7 @@ fn prefer_rate(device: &cpal::Device, rate: u32) -> Option<cpal::SupportedStream
     candidates.sort_by_key(|range| {
         (
             format_rank(range.sample_format()),
-            u8::from(
-                default_channels.is_some_and(|channels| channels != range.channels()),
-            ),
+            u8::from(default_channels.is_some_and(|channels| channels != range.channels())),
             range.channels(),
         )
     });
@@ -627,14 +625,16 @@ impl WavWriter {
         let bits = 16u16;
         let block_align = channels * bits / 8;
         self.file.write_all(b"RIFF")?;
-        self.file.write_all(&(HEADER_LEN - 8 + data).to_le_bytes())?;
+        self.file
+            .write_all(&(HEADER_LEN - 8 + data).to_le_bytes())?;
         self.file.write_all(b"WAVE")?;
         self.file.write_all(b"fmt ")?;
         self.file.write_all(&16u32.to_le_bytes())?;
         self.file.write_all(&1u16.to_le_bytes())?;
         self.file.write_all(&channels.to_le_bytes())?;
         self.file.write_all(&rate.to_le_bytes())?;
-        self.file.write_all(&(rate * block_align as u32).to_le_bytes())?;
+        self.file
+            .write_all(&(rate * block_align as u32).to_le_bytes())?;
         self.file.write_all(&block_align.to_le_bytes())?;
         self.file.write_all(&bits.to_le_bytes())?;
         self.file.write_all(b"data")?;
@@ -665,8 +665,7 @@ impl WavWriter {
 
 /// A file name for a new recording, in local time when the platform can say it.
 pub fn default_name() -> String {
-    let now = time::OffsetDateTime::now_local()
-        .unwrap_or_else(|_| time::OffsetDateTime::now_utc());
+    let now = time::OffsetDateTime::now_local().unwrap_or_else(|_| time::OffsetDateTime::now_utc());
     format!(
         "recording-{:04}-{:02}-{:02}-{:02}{:02}{:02}.wav",
         now.year(),
@@ -683,10 +682,8 @@ mod tests {
     use super::*;
 
     fn scratch(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "myware-recording-{tag}-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("myware-recording-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir

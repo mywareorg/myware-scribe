@@ -182,9 +182,7 @@ impl Vocabulary {
     /// value survives; a single-line field is split on commas for the one-line
     /// case. Each replacement must be `heard = shown`.
     pub fn parse_fields(terms: &str, replacements: &str) -> (Self, Vec<String>) {
-        let terms = split_entries(terms)
-            .map(str::to_string)
-            .collect::<Vec<_>>();
+        let terms = split_entries(terms).map(str::to_string).collect::<Vec<_>>();
 
         let mut pairs = Vec::new();
         let mut bad = Vec::new();
@@ -198,7 +196,13 @@ impl Vocabulary {
             }
         }
 
-        (Self { terms, replacements: pairs }, bad)
+        (
+            Self {
+                terms,
+                replacements: pairs,
+            },
+            bad,
+        )
     }
 
     /// The dialog's two fields, one entry per line.
@@ -222,7 +226,10 @@ fn split_entries(text: &str) -> impl Iterator<Item = &str> {
     } else {
         text.split(',').collect()
     };
-    parts.into_iter().map(str::trim).filter(|part| !part.is_empty())
+    parts
+        .into_iter()
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
 }
 
 /// Replace every whole-word, ASCII-case-insensitive occurrence of `needle`.
@@ -365,7 +372,8 @@ mod tests {
 
     #[test]
     fn malformed_replacements_are_reported() {
-        let (vocab, bad) = Vocabulary::parse_fields("ACME", "pie torch = PyTorch\nacme corp\n= nope");
+        let (vocab, bad) =
+            Vocabulary::parse_fields("ACME", "pie torch = PyTorch\nacme corp\n= nope");
         assert_eq!(vocab.replacements.len(), 1);
         assert_eq!(bad, vec!["acme corp", "= nope"]);
     }
@@ -380,7 +388,9 @@ mod tests {
     #[test]
     fn dropped_terms_are_counted() {
         let vocab = vocabulary(&["Kubernetes", "a-very-long-product-name", "ACME"], &[]);
-        let (_, dropped) = vocab.prompt_with_dropped("Names and terms that may appear: Kubernetes, a-very-long-product-name, ".len());
+        let (_, dropped) = vocab.prompt_with_dropped(
+            "Names and terms that may appear: Kubernetes, a-very-long-product-name, ".len(),
+        );
         assert_eq!(dropped, 1);
     }
 

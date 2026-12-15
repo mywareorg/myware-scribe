@@ -170,10 +170,9 @@ pub fn segmentation_model() -> PathBuf {
 /// The CAM++ speaker encoder. Every preset uses it: it finds roughly 30% more
 /// speaker changes than ResNet34 and does not cost measurable time.
 pub fn embedding_model() -> PathBuf {
-    if let Some(path) = crate::env_compat(
-        "MYWARE_SCRIBE_EMBEDDING_MODEL",
-        "TRANSIEL_EMBEDDING_MODEL",
-    ) {
+    if let Some(path) =
+        crate::env_compat("MYWARE_SCRIBE_EMBEDDING_MODEL", "TRANSIEL_EMBEDDING_MODEL")
+    {
         return PathBuf::from(path);
     }
     resolve(&embedding_relative())
@@ -198,9 +197,7 @@ pub fn whisper_relative(preset: &str) -> String {
 }
 
 pub fn whisper_model(preset: &str) -> PathBuf {
-    if let Some(path) =
-        crate::env_compat("MYWARE_SCRIBE_WHISPER_MODEL", "TRANSIEL_WHISPER_MODEL")
-    {
+    if let Some(path) = crate::env_compat("MYWARE_SCRIBE_WHISPER_MODEL", "TRANSIEL_WHISPER_MODEL") {
         return PathBuf::from(path);
     }
     resolve(&whisper_relative(preset))
@@ -213,8 +210,7 @@ pub fn whisper_model(preset: &str) -> PathBuf {
 /// file name, size and modification time, so changing the override misses the
 /// cache instead of returning segments decoded by another model.
 pub fn whisper_identity(preset: &str) -> String {
-    let Some(path) =
-        crate::env_compat("MYWARE_SCRIBE_WHISPER_MODEL", "TRANSIEL_WHISPER_MODEL")
+    let Some(path) = crate::env_compat("MYWARE_SCRIBE_WHISPER_MODEL", "TRANSIEL_WHISPER_MODEL")
     else {
         return whisper_relative(preset);
     };

@@ -179,8 +179,8 @@ Transcript lines {first}-{last}:\n{text}",
 
 /// Parse one chunk's reply, dropping anything it could not cite honestly.
 pub fn parse_reply(reply: &str, chunk: &Chunk) -> Result<Briefing, String> {
-    let json = extract_json(reply)
-        .ok_or_else(|| "the model did not return a JSON object".to_string())?;
+    let json =
+        extract_json(reply).ok_or_else(|| "the model did not return a JSON object".to_string())?;
     let value: serde_json::Value =
         serde_json::from_str(json).map_err(|error| format!("invalid JSON: {error}"))?;
 
@@ -244,7 +244,12 @@ pub fn parse_overview(reply: &str) -> Option<String> {
     if text.is_empty() {
         return None;
     }
-    Some(text.replace('\n', " ").split_whitespace().collect::<Vec<_>>().join(" "))
+    Some(
+        text.replace('\n', " ")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" "),
+    )
 }
 
 /// Merge the chunks into one briefing, dropping duplicate claims.
@@ -267,8 +272,14 @@ pub fn merge(mut parts: Vec<Briefing>, overview: Option<String>) -> Briefing {
         list.sort_by_key(|item| item.lines.first().copied().unwrap_or(usize::MAX));
     }
     // A decision repeated as a key point is noise, and small models do it.
-    let decisions: Vec<String> = merged.decisions.iter().map(|item| key(&item.text)).collect();
-    merged.points.retain(|item| !decisions.contains(&key(&item.text)));
+    let decisions: Vec<String> = merged
+        .decisions
+        .iter()
+        .map(|item| key(&item.text))
+        .collect();
+    merged
+        .points
+        .retain(|item| !decisions.contains(&key(&item.text)));
     merged.points.truncate(MAX_POINTS);
     merged.decisions.truncate(MAX_DECISIONS);
     merged.actions.truncate(MAX_ACTIONS);
@@ -367,9 +378,10 @@ fn items(value: Option<&serde_json::Value>, chunk: &Chunk) -> Vec<Item> {
                     .iter()
                     .filter_map(|value| value.as_u64().map(|line| line as usize))
                     .collect(),
-                serde_json::Value::Number(number) => {
-                    number.as_u64().map(|line| vec![line as usize]).unwrap_or_default()
-                }
+                serde_json::Value::Number(number) => number
+                    .as_u64()
+                    .map(|line| vec![line as usize])
+                    .unwrap_or_default(),
                 _ => Vec::new(),
             };
             // A citation outside the chunk was not in front of the model.
@@ -407,8 +419,7 @@ fn placeholder(text: &str) -> bool {
         .join(" ");
     matches!(
         normalised.as_str(),
-        ""
-            | "one or two sentences"
+        "" | "one or two sentences"
             | "two or three sentences"
             | "a point that matters"
             | "the points that mattered"
@@ -584,7 +595,11 @@ mod tests {
             text: String::new(),
         };
         assert!(parse_reply("I cannot help with that.", &chunk).is_err());
-        assert!(parse_reply(r#"{"overview":"","points":[],"decisions":[],"actions":[]}"#, &chunk).is_err());
+        assert!(parse_reply(
+            r#"{"overview":"","points":[],"decisions":[],"actions":[]}"#,
+            &chunk
+        )
+        .is_err());
     }
 
     #[test]
@@ -707,7 +722,10 @@ mod tests {
                 ..Briefing::default()
             },
         ];
-        assert_eq!(overview_from_parts(&parts).as_deref(), Some("The team met."));
+        assert_eq!(
+            overview_from_parts(&parts).as_deref(),
+            Some("The team met.")
+        );
     }
 
     #[test]

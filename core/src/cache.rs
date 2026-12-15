@@ -238,11 +238,19 @@ mod tests {
     fn preprocessing_changes_the_clip_key() {
         let base = |preprocess| {
             clip_key(
-                "hash", "model", Some("en"), 0, 10, 1, false, false, None, preprocess,
+                "hash",
+                "model",
+                Some("en"),
+                0,
+                10,
+                1,
+                false,
+                false,
+                None,
+                preprocess,
             )
         };
         assert_ne!(base("norm-v1"), base("raw-v1"));
         assert_eq!(base("norm-v1"), base("norm-v1"));
     }
-
 }

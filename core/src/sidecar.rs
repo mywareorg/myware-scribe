@@ -488,7 +488,11 @@ mod tests {
     #[test]
     fn rebuild_follows_merges_and_deletes() {
         let mut sidecar = Sidecar::new(
-            vec![line(0.0, "A", "one"), line(2.0, "A", "two"), line(5.0, "B", "three")],
+            vec![
+                line(0.0, "A", "one"),
+                line(2.0, "A", "two"),
+                line(5.0, "B", "three"),
+            ],
             vec![turn(0.0, 8.0, "A")],
             Meta {
                 duration: Some(20.0),
@@ -571,12 +575,14 @@ mod tests {
         );
         write_at(&path, &sidecar).unwrap();
 
-        let read_back: Sidecar =
-            serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+        let read_back: Sidecar = serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
         assert_eq!(read_back, sidecar);
         assert_eq!(read_back.version, VERSION);
         assert_eq!(read_back.audio.as_deref(), Some("/tmp/talk.mp3"));
-        assert_eq!(read_back.model.as_deref(), Some("ggml-large-v3-turbo-q5_0.bin"));
+        assert_eq!(
+            read_back.model.as_deref(),
+            Some("ggml-large-v3-turbo-q5_0.bin")
+        );
         assert_eq!(read_back.run_id.as_deref(), Some("run-1"));
         assert_eq!(read_back.normalize, Some(true));
     }

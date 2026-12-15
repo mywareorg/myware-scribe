@@ -37,13 +37,13 @@ mod windows_impl {
     use myware_scribe_core::license::{Provider, PurchaseState};
     use windows::core::{Interface, HSTRING};
     use windows::Services::Store::{StoreContext, StoreProduct, StorePurchaseStatus};
-    use windows_collections::IIterable;
     use windows::Win32::Foundation::HWND;
-    use windows::Win32::UI::Shell::IInitializeWithWindow;
     use windows::Win32::System::WinRT::{
         RoInitialize, RO_INIT_MULTITHREADED, RO_INIT_SINGLETHREADED,
     };
+    use windows::Win32::UI::Shell::IInitializeWithWindow;
     use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+    use windows_collections::IIterable;
 
     /// Product ID entered in Partner Center for the durable Pro add-on.
     const ADD_ON_TOKEN: &str = "pro";
@@ -98,10 +98,7 @@ mod windows_impl {
             let slot = Arc::clone(&price);
             std::thread::spawn(move || {
                 if let Some(product) = find_product() {
-                    if let Ok(value) = product
-                        .Price()
-                        .and_then(|price| price.FormattedPrice())
-                    {
+                    if let Ok(value) = product.Price().and_then(|price| price.FormattedPrice()) {
                         if let Ok(mut slot) = slot.lock() {
                             *slot = Some(value.to_string());
                         }

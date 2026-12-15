@@ -25,7 +25,7 @@ use llama_cpp_2::model::{LlamaChatMessage, LlamaChatTemplate, LlamaModel};
 use llama_cpp_2::sampling::LlamaSampler;
 
 use myware_briefing::{
-    chunk_lines, merge, messages_for, overview_from_parts, parse_reply, Briefing, BriefingLine
+    chunk_lines, merge, messages_for, overview_from_parts, parse_reply, Briefing, BriefingLine,
 };
 
 /// Context size. Chunks are sized for a large prompt; the rest is reply room.
@@ -81,7 +81,9 @@ fn run() -> Result<(), String> {
         ));
     }
 
-    event(serde_json::json!({ "event": "stage", "label": "Loading the briefing model", "fraction": 0.0 }));
+    event(
+        serde_json::json!({ "event": "stage", "label": "Loading the briefing model", "fraction": 0.0 }),
+    );
     let backend = LlamaBackend::init().map_err(|error| format!("llama backend: {error}"))?;
     // Offload only when the caller asks and the build has a GPU backend.
     // A CPU-only llama.cpp ignores the request, so the knob is safe by default.
@@ -192,7 +194,9 @@ fn run() -> Result<(), String> {
     }
 
     if parts.is_empty() {
-        return Err(last_error.unwrap_or_else(|| "the model produced no usable summary".to_string()));
+        return Err(
+            last_error.unwrap_or_else(|| "the model produced no usable summary".to_string())
+        );
     }
 
     // The per-chunk overviews already say what each part was about. Composing
@@ -239,12 +243,7 @@ fn generate(
     let mut batch = LlamaBatch::new(tokens.len().max(64), 1);
     for (index, token) in tokens.iter().enumerate() {
         batch
-            .add(
-                *token,
-                index as i32,
-                &[0],
-                index + 1 == tokens.len(),
-            )
+            .add(*token, index as i32, &[0], index + 1 == tokens.len())
             .map_err(|error| format!("batch: {error}"))?;
     }
     ctx.decode(&mut batch)

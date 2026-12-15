@@ -65,13 +65,10 @@ pub fn ensure_available() -> Result<(), String> {
 /// `TRANSIEL_DIARIZE_THREADS`) overrides it, which matters once diarization
 /// shares the machine with ASR workers.
 fn diarize_threads() -> i32 {
-    crate::env_compat(
-        "MYWARE_SCRIBE_DIARIZE_THREADS",
-        "TRANSIEL_DIARIZE_THREADS",
-    )
-    .and_then(|value| value.parse::<usize>().ok())
-    .filter(|threads| *threads > 0)
-    .unwrap_or_else(|| num_cpus::get_physical().max(1)) as i32
+    crate::env_compat("MYWARE_SCRIBE_DIARIZE_THREADS", "TRANSIEL_DIARIZE_THREADS")
+        .and_then(|value| value.parse::<usize>().ok())
+        .filter(|threads| *threads > 0)
+        .unwrap_or_else(|| num_cpus::get_physical().max(1)) as i32
 }
 
 /// A diarization session that can be reused across files.
@@ -290,7 +287,8 @@ impl Embedder {
             debug: 0,
             provider: provider.as_ptr(),
         };
-        let handle: EmbedderPtr = unsafe { ffi::SherpaOnnxCreateSpeakerEmbeddingExtractor(&config) };
+        let handle: EmbedderPtr =
+            unsafe { ffi::SherpaOnnxCreateSpeakerEmbeddingExtractor(&config) };
         if handle.is_null() {
             return Err("failed to initialize speaker embedding extractor".to_string());
         }
@@ -318,7 +316,8 @@ impl Embedder {
             return Err("sample too short for an embedding".to_string());
         }
         unsafe {
-            let stream: StreamPtr = ffi::SherpaOnnxSpeakerEmbeddingExtractorCreateStream(self.handle);
+            let stream: StreamPtr =
+                ffi::SherpaOnnxSpeakerEmbeddingExtractorCreateStream(self.handle);
             if stream.is_null() {
                 return Err("failed to create embedding stream".to_string());
             }
@@ -333,7 +332,8 @@ impl Embedder {
                 ffi::SherpaOnnxDestroyOnlineStream(stream);
                 return Err("embedding stream was not ready".to_string());
             }
-            let data = ffi::SherpaOnnxSpeakerEmbeddingExtractorComputeEmbedding(self.handle, stream);
+            let data =
+                ffi::SherpaOnnxSpeakerEmbeddingExtractorComputeEmbedding(self.handle, stream);
             if data.is_null() {
                 ffi::SherpaOnnxDestroyOnlineStream(stream);
                 return Err("embedding computation failed".to_string());
@@ -377,15 +377,12 @@ const CENTROID_SAMPLES: usize = 6;
 
 /// Off by default until it is measured on the eval set.
 pub fn split_enabled() -> bool {
-    crate::env_compat(
-        "MYWARE_SCRIBE_DIARIZE_SPLIT",
-        "TRANSIEL_DIARIZE_SPLIT",
-    )
-    .map(|value| {
-        let value = value.trim().to_ascii_lowercase();
-        value == "1" || value == "true" || value == "yes"
-    })
-    .unwrap_or(false)
+    crate::env_compat("MYWARE_SCRIBE_DIARIZE_SPLIT", "TRANSIEL_DIARIZE_SPLIT")
+        .map(|value| {
+            let value = value.trim().to_ascii_lowercase();
+            value == "1" || value == "true" || value == "yes"
+        })
+        .unwrap_or(false)
 }
 
 /// Split turns that the clustering collapsed onto one speaker, using embedding
@@ -395,12 +392,10 @@ pub fn split_enabled() -> bool {
 /// turn is long and its windows point at two different centroids. The existing
 /// label centroids decide which half is which speaker, so the split cannot
 /// invent a third identity.
-pub fn split_long_turns(
-    turns: Vec<Turn>,
-    samples: &[f32],
-    embedder: &Embedder,
-) -> Vec<Turn> {
-    split_with(turns, |start, end| embed_span(samples, embedder, start, end))
+pub fn split_long_turns(turns: Vec<Turn>, samples: &[f32], embedder: &Embedder) -> Vec<Turn> {
+    split_with(turns, |start, end| {
+        embed_span(samples, embedder, start, end)
+    })
 }
 
 /// The splitter, with the embedding step injected so the segmentation logic can
@@ -432,9 +427,7 @@ where
         // turn would pull its own label towards one of the halves and make the
         // mapping agree with itself.
         let centroids = local_centroids(&turns, index, &labels, &embed);
-        match centroids.and_then(|centroids| {
-            split_one(turn, &embed, &labels, &centroids)
-        }) {
+        match centroids.and_then(|centroids| split_one(turn, &embed, &labels, &centroids)) {
             Some(parts) => out.extend(parts),
             None => out.push(turn.clone()),
         }
@@ -461,9 +454,7 @@ where
             .iter()
             .enumerate()
             .filter(|(index, turn)| {
-                *index != exclude
-                    && &turn.speaker == label
-                    && turn.end - turn.start >= 0.75
+                *index != exclude && &turn.speaker == label && turn.end - turn.start >= 0.75
             })
             .map(|(_, turn)| (((turn.start + turn.end) / 2.0 - middle).abs(), turn))
             .collect();
@@ -492,12 +483,7 @@ where
     Some(centroids)
 }
 
-fn embed_span(
-    samples: &[f32],
-    embedder: &Embedder,
-    start: f32,
-    end: f32,
-) -> Option<Vec<f32>> {
+fn embed_span(samples: &[f32], embedder: &Embedder, start: f32, end: f32) -> Option<Vec<f32>> {
     let first = (start.max(0.0) * SAMPLE_RATE as f32) as usize;
     let last = ((end * SAMPLE_RATE as f32) as usize).min(samples.len());
     if last <= first {
@@ -677,8 +663,7 @@ where
     let mut parts: Vec<Turn> = Vec::new();
     let mut run_start = 0usize;
     for index in 1..=assignment.len() {
-        let boundary = index == assignment.len()
-            || assignment[index] != assignment[run_start];
+        let boundary = index == assignment.len() || assignment[index] != assignment[run_start];
         if !boundary {
             continue;
         }
@@ -724,7 +709,7 @@ pub fn diarize(
     num_speakers: Option<i32>,
     threshold: f32,
 ) -> Result<Vec<Turn>, String> {
-        let session = Diarizer::new(segmentation, embedding, num_speakers, threshold)?;
+    let session = Diarizer::new(segmentation, embedding, num_speakers, threshold)?;
     let turns = session.run_with_progress(samples, None)?;
     if split_enabled() {
         let embedder = Embedder::new(embedding, None)?;
@@ -778,10 +763,10 @@ mod tests {
         let Ok(rttm_path) = std::env::var("DIARIZE_RTTM") else {
             return;
         };
-        let (samples, _rate) = crate::audio::decode(std::path::Path::new(&audio_path))
-            .expect("decode audio");
-        let embedder = Embedder::new(&crate::models::embedding_model(), Some(4))
-            .expect("embedding model");
+        let (samples, _rate) =
+            crate::audio::decode(std::path::Path::new(&audio_path)).expect("decode audio");
+        let embedder =
+            Embedder::new(&crate::models::embedding_model(), Some(4)).expect("embedding model");
 
         let mut spans: Vec<(f32, f32, String)> = Vec::new();
         for line in std::fs::read_to_string(&rttm_path)
@@ -848,10 +833,7 @@ mod tests {
         for (start, end, _) in &spans {
             // Spans that could not be embedded have no assignment.
             if index < assignment.len() {
-                body.push_str(&format!(
-                    "{start:.3}\t{end:.3}\tspk{}\n",
-                    assignment[index]
-                ));
+                body.push_str(&format!("{start:.3}\t{end:.3}\tspk{}\n", assignment[index]));
                 index += 1;
             }
         }
@@ -937,7 +919,6 @@ mod tests {
         assert!(a != b, "different input produced an identical vector");
     }
 }
-
 
 unsafe extern "C" fn diarize_progress(processed: i32, total: i32, arg: *mut c_void) -> i32 {
     if !arg.is_null() && total > 0 {

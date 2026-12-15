@@ -42,8 +42,7 @@ pub fn write(path: &Path, cues: &[Cue], duration: Option<f32>) -> io::Result<()>
 pub(crate) fn write_package(path: &Path, document: &str) -> io::Result<()> {
     let file = File::create(path)?;
     let mut archive = zip::ZipWriter::new(file);
-    let options =
-        SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
 
     add(&mut archive, "[Content_Types].xml", CONTENT_TYPES, options)?;
     add(&mut archive, "_rels/.rels", RELS, options)?;
@@ -159,10 +158,7 @@ mod tests {
     use std::path::PathBuf;
 
     fn temp_dir(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "myware-docx-{tag}-{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("myware-docx-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir

@@ -146,12 +146,7 @@ pub fn decode_with_progress(
     }
 
     let probed = symphonia::default::get_probe()
-        .format(
-            &hint,
-            mss,
-            &format_options(),
-            &MetadataOptions::default(),
-        )
+        .format(&hint, mss, &format_options(), &MetadataOptions::default())
         .map_err(|e| format!("probe {}: {e}", path.display()))?;
     let mut format = probed.format;
 
@@ -285,12 +280,7 @@ pub fn waveform(path: &Path, buckets: usize) -> Result<(f64, Vec<f32>), String> 
     }
 
     let probed = symphonia::default::get_probe()
-        .format(
-            &hint,
-            mss,
-            &format_options(),
-            &MetadataOptions::default(),
-        )
+        .format(&hint, mss, &format_options(), &MetadataOptions::default())
         .map_err(|e| format!("probe {}: {e}", path.display()))?;
     let mut format = probed.format;
 
@@ -436,12 +426,7 @@ pub fn duration_fast(path: &Path) -> Option<f64> {
     }
 
     let probed = symphonia::default::get_probe()
-        .format(
-            &hint,
-            mss,
-            &format_options(),
-            &MetadataOptions::default(),
-        )
+        .format(&hint, mss, &format_options(), &MetadataOptions::default())
         .ok()?;
     let track = probed
         .format
@@ -536,8 +521,7 @@ mod tests {
         let frames = (rate as f32 * seconds) as usize;
         (0..frames)
             .map(|index| {
-                amplitude
-                    * (2.0 * std::f32::consts::PI * 440.0 * index as f32 / rate as f32).sin()
+                amplitude * (2.0 * std::f32::consts::PI * 440.0 * index as f32 / rate as f32).sin()
             })
             .collect()
     }
@@ -547,7 +531,9 @@ mod tests {
         let mut samples = tone(0.02, 16_000, 1.0);
         let gain = normalize_loudness(&mut samples, 16_000);
         assert!(gain > 2.0);
-        let peak = samples.iter().fold(0.0f32, |peak, sample| peak.max(sample.abs()));
+        let peak = samples
+            .iter()
+            .fold(0.0f32, |peak, sample| peak.max(sample.abs()));
         assert!(peak <= 0.9001, "peak {peak} exceeds the ceiling");
     }
 
@@ -556,7 +542,9 @@ mod tests {
         let mut samples = tone(0.95, 16_000, 1.0);
         let gain = normalize_loudness(&mut samples, 16_000);
         assert!(gain <= 1.0);
-        let peak = samples.iter().fold(0.0f32, |peak, sample| peak.max(sample.abs()));
+        let peak = samples
+            .iter()
+            .fold(0.0f32, |peak, sample| peak.max(sample.abs()));
         assert!(peak <= 0.9001, "peak {peak} exceeds the ceiling");
     }
 
@@ -566,5 +554,4 @@ mod tests {
         assert_eq!(normalize_loudness(&mut samples, 16_000), 1.0);
         assert!(samples.iter().all(|sample| *sample == 0.0));
     }
-
 }

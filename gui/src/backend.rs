@@ -150,7 +150,13 @@ pub fn export_cues(
         .unwrap_or_default();
     let words: Vec<Vec<myware_scribe_core::sidecar::Word>> = stored
         .as_ref()
-        .map(|sidecar| sidecar.lines.iter().map(|line| line.words.clone()).collect())
+        .map(|sidecar| {
+            sidecar
+                .lines
+                .iter()
+                .map(|line| line.words.clone())
+                .collect()
+        })
         .unwrap_or_default();
     lines
         .iter()
@@ -237,11 +243,7 @@ pub fn probe_duration(path: &Path) -> Option<f64> {
 /// restored at startup has the file, not the samples. The pipeline writes the
 /// turns under both keys for that reason (see `cache_keys` in
 /// `core/src/pipeline.rs`).
-pub fn load_turns(
-    path: &Path,
-    num_speakers: Option<i32>,
-    normalize: bool,
-) -> Option<Vec<Turn>> {
+pub fn load_turns(path: &Path, num_speakers: Option<i32>, normalize: bool) -> Option<Vec<Turn>> {
     // Same salt the pipeline writes with: model pair, turn geometry, and the
     // preprocessing that produced the audio.
     let diarizer = format!(
@@ -565,7 +567,10 @@ use myware_briefing::{Briefing, BriefingLine};
 /// Progress from the briefing helper, in the order it happened.
 #[derive(Debug, Clone)]
 pub enum BriefingEvent {
-    Stage { label: String, fraction: f32 },
+    Stage {
+        label: String,
+        fraction: f32,
+    },
     /// The briefing accumulated so far, emitted after each transcript chunk so
     /// the dialog can show results before the whole recording is read.
     Part(Briefing),
@@ -676,12 +681,9 @@ pub fn spawn_briefing(
                         }
                     }
                     Some("part") => {
-                        if let Some(briefing) = value
-                            .get("briefing")
-                            .and_then(|briefing| {
-                                serde_json::from_value::<Briefing>(briefing.clone()).ok()
-                            })
-                        {
+                        if let Some(briefing) = value.get("briefing").and_then(|briefing| {
+                            serde_json::from_value::<Briefing>(briefing.clone()).ok()
+                        }) {
                             if let Ok(mut queue) = output_events.lock() {
                                 queue.push_back(BriefingEvent::Part(briefing));
                             }
@@ -719,16 +721,13 @@ pub fn spawn_briefing(
                 {
                     // No exit code means a signal or the OS killed it. The
                     // caller shows this instead of an empty log tail.
-                    "the briefing helper was terminated before it finished"
-                        .to_string()
+                    "the briefing helper was terminated before it finished".to_string()
                 } else {
                     stderr
                         .as_ref()
                         .and_then(|text| text.lock().ok().map(|text| text.trim().to_string()))
                         .filter(|text| !text.is_empty())
-                        .unwrap_or_else(|| {
-                            format!("the briefing helper exited with {status:?}")
-                        })
+                        .unwrap_or_else(|| format!("the briefing helper exited with {status:?}"))
                 };
                 if let Ok(mut queue) = output_events.lock() {
                     queue.push_back(BriefingEvent::Failed(detail));
@@ -742,8 +741,7 @@ pub fn spawn_briefing(
 
 /// The helper beside this executable.
 fn briefing_helper() -> Result<PathBuf, String> {
-    let exe = executable_path()
-        .ok_or_else(|| "could not locate the executable".to_string())?;
+    let exe = executable_path().ok_or_else(|| "could not locate the executable".to_string())?;
     let dir = exe
         .parent()
         .ok_or_else(|| "the executable has no directory".to_string())?;
@@ -775,8 +773,7 @@ mod tests {
     use std::path::PathBuf;
 
     fn scratch(tag: &str) -> PathBuf {
-        let dir =
-            std::env::temp_dir().join(format!("myware-backend-{tag}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("myware-backend-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir

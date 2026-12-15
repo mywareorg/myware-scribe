@@ -18,6 +18,19 @@ use rodio::{OutputStream, OutputStreamBuilder, Sink, Source};
 use serde::{Deserialize, Serialize};
 
 use crate::backend::{self, Event};
+use crate::{documents::*, files::*, format::*, options::*};
+use myware_briefing::{Briefing, BriefingLine};
+use myware_scribe_core::asr;
+use myware_scribe_core::benchmark::{self, BenchmarkEvent};
+use myware_scribe_core::download::{self, DownloadEvent, ModelStatus};
+use myware_scribe_core::export::{Cue, ExportFormat};
+use myware_scribe_core::license;
+use myware_scribe_core::models;
+use myware_scribe_core::playback::AudioStream;
+use myware_scribe_core::report::{ReportBlock, ReportFormat};
+use myware_scribe_core::sidecar::Word;
+use myware_scribe_core::update;
+use myware_scribe_core::vocabulary::Vocabulary;
 use myware_ui::buttons::{
     action, action_text, icon, icon_circle, icon_colored, icon_pill, toggle_button,
 };
@@ -28,22 +41,7 @@ use myware_ui::rows::{
     day_header, drop_card, info_row, settings_divider, settings_row, shortcut_row, switch_row,
 };
 use myware_ui::styles::*;
-use myware_ui::tokens::{
-    self as theme, AppTheme, Scheme, CONTROL_HEIGHT, PILL,
-};
-use crate::{documents::*, files::*, format::*, options::*};
-use myware_scribe_core::asr;
-use myware_scribe_core::benchmark::{self, BenchmarkEvent};
-use myware_scribe_core::download::{self, DownloadEvent, ModelStatus};
-use myware_scribe_core::export::{Cue, ExportFormat};
-use myware_scribe_core::report::{ReportBlock, ReportFormat};
-use myware_scribe_core::license;
-use myware_scribe_core::models;
-use myware_briefing::{Briefing, BriefingLine};
-use myware_scribe_core::sidecar::Word;
-use myware_scribe_core::playback::AudioStream;
-use myware_scribe_core::update;
-use myware_scribe_core::vocabulary::Vocabulary;
+use myware_ui::tokens::{self as theme, AppTheme, Scheme, CONTROL_HEIGHT, PILL};
 
 /// The Settings label that means "whatever Windows has as default".
 const SYSTEM_DEFAULT_DEVICE: &str = "System default";
@@ -173,8 +171,6 @@ fn editor_strip_height(editing: bool) -> f32 {
 /// Gap between the strip's controls.
 const LINE_EDIT_GAP: f32 = 4.0;
 
-
-
 /// Width held at the right of a history row for its star, so revealing the
 /// filled star never reflows the name.
 const RECENT_STAR_WIDTH: f32 = 20.0;
@@ -189,8 +185,7 @@ const PANE_PADDING: f32 = 12.0;
 const PANE_BORDER: f32 = 1.0;
 /// The width a File pane row actually spans: the pane less its padding and
 /// border, and less the scrollbar lane the list keeps free.
-const FILE_ROW_WIDTH: f32 =
-    LEFT_PANEL_WIDTH - 2.0 * (PANE_PADDING + PANE_BORDER) - SCROLLBAR_WIDTH;
+const FILE_ROW_WIDTH: f32 = LEFT_PANEL_WIDTH - 2.0 * (PANE_PADDING + PANE_BORDER) - SCROLLBAR_WIDTH;
 
 /// Horizontal padding inside a File pane row, per side.
 const ROW_PADDING_X: f32 = 8.0;
@@ -244,8 +239,7 @@ const HEADER_SLOT_GAP: f32 = theme::SPACE_SM;
 /// Where the transcript header menus' top edge sits inside the card: the
 /// header's top and bottom padding, the row itself, the rule and the slot's
 /// gap. Their width is not fixed: each menu is as wide as its own widest row.
-const VIEW_MENU_TOP: f32 =
-    HEADER_GAP * 2.0 + HEADER_ROW_HEIGHT + 1.0 + HEADER_SLOT_GAP;
+const VIEW_MENU_TOP: f32 = HEADER_GAP * 2.0 + HEADER_ROW_HEIGHT + 1.0 + HEADER_SLOT_GAP;
 
 /// Width of a header menu row's leading check slot. Fixed, so every label in a
 /// menu starts on the same left edge whether its row is checked or not.
@@ -292,7 +286,6 @@ fn publish_menu_inset() -> f32 {
 fn view_menu_inset() -> f32 {
     HEADER_PAD_X + PUBLISH_BUTTON_WIDTH + HEADER_GAP + EDIT_BUTTON_WIDTH + HEADER_GAP
 }
-
 
 /// iced's default text line height, as a multiple of the font size.
 const LINE_HEIGHT_FACTOR: f32 = 1.3;
@@ -2664,12 +2657,7 @@ impl App {
     /// This and [`Self::save_queue`] are the only readers and writers of the
     /// index. Version data lives in the per-audio manifests; replacing this
     /// pair with a SQLite store does not change the files on disk.
-    fn load_queue_and_batch() -> (
-        Vec<QueueItem>,
-        Vec<PathBuf>,
-        Vec<RecentEntry>,
-        Vec<String>,
-    ) {
+    fn load_queue_and_batch() -> (Vec<QueueItem>, Vec<PathBuf>, Vec<RecentEntry>, Vec<String>) {
         let path = Self::queue_path();
         let text = path
             .as_deref()
@@ -2701,17 +2689,15 @@ impl App {
             let transcript = record.transcript.map(PathBuf::from);
             // A recording that was still in progress when the app closed has
             // no output to show. Keep the row, but let it offer a retry.
-            let (state, message) = if record.recording
-                && transcript.is_none()
-                && record.state == ItemState::Ready
-            {
-                (
-                    ItemState::Failed,
-                    Some("Recording was interrupted. Retry.".to_string()),
-                )
-            } else {
-                (record.state, record.message)
-            };
+            let (state, message) =
+                if record.recording && transcript.is_none() && record.state == ItemState::Ready {
+                    (
+                        ItemState::Failed,
+                        Some("Recording was interrupted. Retry.".to_string()),
+                    )
+                } else {
+                    (record.state, record.message)
+                };
             let mut entry = RecentEntry {
                 audio: record.audio.map(PathBuf::from),
                 name: record.name,
@@ -3130,7 +3116,9 @@ impl App {
         entry.model = stats.model.clone();
         entry.language_requested = stats.language_requested.clone();
         entry.language_detected = stats.language_detected.clone();
-        entry.speakers_requested = stats.num_speakers.and_then(|count| u8::try_from(count).ok());
+        entry.speakers_requested = stats
+            .num_speakers
+            .and_then(|count| u8::try_from(count).ok());
         entry.speakers = u8::try_from(stats.speakers)
             .ok()
             .filter(|count| *count > 0)
@@ -3199,16 +3187,11 @@ impl App {
                 self.pane_tab = PaneTab::Recordings;
                 self.recent_hover = None;
                 self.failed_recording = None;
-                self.toast = Some((
-                    "Recording starts in a moment".to_string(),
-                    Instant::now(),
-                ));
+                self.toast = Some(("Recording starts in a moment".to_string(), Instant::now()));
             }
             Err(message) => {
                 self.toast = Some((
-                    format!(
-                        "Could not record: {message}. Check the microphone in Settings."
-                    ),
+                    format!("Could not record: {message}. Check the microphone in Settings."),
                     Instant::now(),
                 ));
             }
@@ -3226,11 +3209,7 @@ impl App {
         let Some(item) = self.record.as_ref().and_then(|session| session.item) else {
             return Task::none();
         };
-        let Some(path) = self
-            .recent
-            .get(item)
-            .and_then(|entry| entry.audio.clone())
-        else {
+        let Some(path) = self.recent.get(item).and_then(|entry| entry.audio.clone()) else {
             self.record = None;
             self.mark_item_failed(item, "the recording file is missing".to_string());
             self.status = Status::Error("the recording file is missing".to_string());
@@ -3647,7 +3626,11 @@ impl App {
                 };
                 meta = format!(
                     "{prefix}{} \u{00b7} Export as to keep",
-                    if self.join_lines { "Joined" } else { "Modified" }
+                    if self.join_lines {
+                        "Joined"
+                    } else {
+                        "Modified"
+                    }
                 );
             }
             return meta;
@@ -3751,14 +3734,18 @@ impl App {
         // press outside it.
         if self.edit_mode {
             self.last_line_click = None;
-            if self.line_edit.as_ref().is_some_and(|edit| edit.index == index) {
+            if self
+                .line_edit
+                .as_ref()
+                .is_some_and(|edit| edit.index == index)
+            {
                 return Task::none();
             }
             return self.begin_inline_edit_at(index, point);
         }
-        let double = self.last_line_click.is_some_and(|(last, at)| {
-            last == index && at.elapsed() <= Duration::from_millis(400)
-        });
+        let double = self
+            .last_line_click
+            .is_some_and(|(last, at)| last == index && at.elapsed() <= Duration::from_millis(400));
         if double {
             self.last_line_click = None;
             // Double-click always opens the inline editor; opening it turns
@@ -3771,7 +3758,11 @@ impl App {
         // A click on another utterance commits the one being edited and moves
         // the editor to the clicked line. Clicking the edited row itself never
         // reaches here: the field owns those clicks.
-        if self.line_edit.as_ref().is_some_and(|edit| edit.index != index) {
+        if self
+            .line_edit
+            .as_ref()
+            .is_some_and(|edit| edit.index != index)
+        {
             self.commit_inline_edit(false);
             return self.begin_inline_edit_at(index, point);
         }
@@ -4594,11 +4585,7 @@ impl App {
                 .price()
                 .map(|price| format!("{price} once \u{00b7} the Pro build"))
                 .unwrap_or_else(|| "One-time purchase".to_string());
-            body = body.push(
-                text(line)
-                    .size(theme::TEXT_SM)
-                    .color(scheme.muted),
-            );
+            body = body.push(text(line).size(theme::TEXT_SM).color(scheme.muted));
         }
         body = body.spacing(10);
 
@@ -4645,15 +4632,13 @@ impl App {
                 .width(Length::Fill),
             );
             if let Some(message) = &self.key_message {
-                body = body.push(
-                    text(message.clone())
-                        .size(theme::TEXT_XS)
-                        .color(if self.key_pending {
-                            scheme.muted
-                        } else {
-                            scheme.danger
-                        }),
-                );
+                body = body.push(text(message.clone()).size(theme::TEXT_XS).color(
+                    if self.key_pending {
+                        scheme.muted
+                    } else {
+                        scheme.danger
+                    },
+                ));
             }
         }
 
@@ -4854,8 +4839,7 @@ impl App {
                             if let Some(item) = item {
                                 self.mark_item_failed(item, "model download failed".to_string());
                             }
-                            self.status =
-                                Status::Error("model download failed".to_string());
+                            self.status = Status::Error("model download failed".to_string());
                         }
                     }
                 }
@@ -5277,10 +5261,8 @@ impl App {
             Message::ToggleEditMode => {
                 self.header_menu = None;
                 if matches!(self.status, Status::Running) {
-                    self.toast = Some((
-                        "Finish the run before editing".to_string(),
-                        Instant::now(),
-                    ));
+                    self.toast =
+                        Some(("Finish the run before editing".to_string(), Instant::now()));
                     return Task::none();
                 }
                 // The queue tab's transcript is read-only.
@@ -5518,8 +5500,7 @@ impl App {
                 // A finished view's history row follows the details it just
                 // loaded: a row that never got a speaker count or duration
                 // fills in the first time the transcript is opened.
-                let mut history: Option<(PathBuf, Option<PathBuf>, Option<f64>, Option<u8>)> =
-                    None;
+                let mut history: Option<(PathBuf, Option<PathBuf>, Option<f64>, Option<u8>)> = None;
                 if let Some(view) = self.selected_view.as_mut() {
                     if view.source == source {
                         let loaded_turns = turns.is_some();
@@ -5813,7 +5794,10 @@ impl App {
                 if let Some(edit) = self.line_edit.as_mut() {
                     let position = edit.current_position();
                     if let Some(row) = edit.rows.get_mut(position) {
-                        let at = order.iter().position(|name| *name == row.speaker).unwrap_or(0);
+                        let at = order
+                            .iter()
+                            .position(|name| *name == row.speaker)
+                            .unwrap_or(0);
                         let next = order[(at + 1) % order.len()].clone();
                         row.speaker = next.clone();
                         self.toast = Some((format!("Speaker: {next}"), Instant::now()));
@@ -6064,7 +6048,10 @@ impl App {
                             self.note_follow_issue(target.y, active);
                             return scrollable::scroll_to(
                                 transcript_id(),
-                                scrollable::AbsoluteOffset { x: 0.0, y: target.y },
+                                scrollable::AbsoluteOffset {
+                                    x: 0.0,
+                                    y: target.y,
+                                },
                             );
                         }
                         None => {
@@ -6245,7 +6232,10 @@ impl App {
             Message::OpenBriefing => {
                 self.header_menu = None;
                 if !self.can(license::Feature::Briefing) {
-                    self.toast = Some(("Summarize Transcript is a Pro feature".to_string(), Instant::now()));
+                    self.toast = Some((
+                        "Summarize Transcript is a Pro feature".to_string(),
+                        Instant::now(),
+                    ));
                     return Task::none();
                 }
                 self.open_briefing();
@@ -6296,12 +6286,8 @@ impl App {
                 // exists only changes what the dialog promises.
                 let can_summarize = self.can(license::Feature::Briefing);
                 match toggle {
-                    ReportToggle::Timestamps => {
-                        self.report.timestamps = !self.report.timestamps
-                    }
-                    ReportToggle::MergeLines => {
-                        self.report.merge_lines = !self.report.merge_lines
-                    }
+                    ReportToggle::Timestamps => self.report.timestamps = !self.report.timestamps,
+                    ReportToggle::MergeLines => self.report.merge_lines = !self.report.merge_lines,
                     ReportToggle::Participants => {
                         self.report.participants = !self.report.participants
                     }
@@ -6466,7 +6452,8 @@ impl App {
                 if self.view_shortcut_blocked() {
                     return Task::none();
                 }
-                Self::focus_probe().map(move |focused| Message::ViewShortcutChecked(shortcut, focused))
+                Self::focus_probe()
+                    .map(move |focused| Message::ViewShortcutChecked(shortcut, focused))
             }
             Message::ViewShortcutChecked(shortcut, focused) => {
                 if focused || self.view_shortcut_blocked() {
@@ -6479,9 +6466,7 @@ impl App {
                     }
                     ViewShortcut::Sms => self.update(Message::SmsToggled(!self.sms_mode)),
                     ViewShortcut::Join => self.update(Message::ToggleJoinLines),
-                    ViewShortcut::Karaoke => {
-                        self.update(Message::KaraokeToggled(!self.karaoke))
-                    }
+                    ViewShortcut::Karaoke => self.update(Message::KaraokeToggled(!self.karaoke)),
                     ViewShortcut::Confidence if self.has_confidence() => {
                         self.update(Message::ToggleConfidenceView)
                     }
@@ -6583,10 +6568,8 @@ impl App {
                             }
                             Err(message) => {
                                 self.status = Status::Idle;
-                                self.toast = Some((
-                                    format!("Recording failed: {message}"),
-                                    Instant::now(),
-                                ));
+                                self.toast =
+                                    Some((format!("Recording failed: {message}"), Instant::now()));
                                 Task::none()
                             }
                         }
@@ -6694,9 +6677,10 @@ impl App {
                     return Task::none();
                 }
                 // The pending row exists only because the add created it.
-                let pending_row = self.queue.iter().position(|item| {
-                    item.audio.as_deref() == Some(adopted.audio.as_path())
-                });
+                let pending_row = self
+                    .queue
+                    .iter()
+                    .position(|item| item.audio.as_deref() == Some(adopted.audio.as_path()));
                 // Already history: keep the original date and entry, and just
                 // drop the duplicate queue row.
                 let already = self.item_for_audio(&adopted.audio);
@@ -6719,7 +6703,7 @@ impl App {
                     finished_at,
                     duration: adopted.duration,
                     speakers: None,
-                ..Default::default()
+                    ..Default::default()
                 });
                 self.save_queue();
                 self.add_report_settled(Some(index));
@@ -6788,10 +6772,7 @@ impl App {
                     self.queue
                         .get(index)
                         .filter(|item| {
-                            matches!(
-                                item.status,
-                                ItemStatus::Pending | ItemStatus::Interrupted
-                            )
+                            matches!(item.status, ItemStatus::Pending | ItemStatus::Interrupted)
                         })
                         .map(|item| queue_weight(item, 1.0))
                         .unwrap_or(0.0)
@@ -6892,8 +6873,7 @@ impl App {
             Message::OpenRecent(index) => {
                 // Free sees only the live transcript during a run; reviewing
                 // history while transcribing is a Pro feature.
-                if self.shows(license::Audience::FreeOnly)
-                    && matches!(self.status, Status::Running)
+                if self.shows(license::Audience::FreeOnly) && matches!(self.status, Status::Running)
                 {
                     self.toast = Some((
                         "Reviewing during active transcription is a Pro feature".to_string(),
@@ -6999,11 +6979,7 @@ impl App {
                 if self.recent.get(index).is_none() {
                     return Task::none();
                 }
-                let text = self
-                    .recent
-                    .get(index)
-                    .map(recent_title)
-                    .unwrap_or_default();
+                let text = self.recent.get(index).map(recent_title).unwrap_or_default();
                 self.rename_recent = Some(RenameRecent { row: index, text });
                 text_input::focus(rename_recent_id())
             }
@@ -7733,19 +7709,16 @@ impl App {
                             // than blending it into the last phase's number, or
                             // the smoothing and the cap would hold a stale
                             // estimate across the boundary.
-                            let phase_changed = self
-                                .eta_shown
-                                .is_some_and(|shown| shown.phase != raw.phase);
+                            let phase_changed =
+                                self.eta_shown.is_some_and(|shown| shown.phase != raw.phase);
                             let remaining = match (phase_changed, raw.remaining) {
                                 (true, _) | (false, None) => raw.remaining,
                                 (false, Some(raw_left)) => {
-                                    let smoothed = match self
-                                        .eta_shown
-                                        .and_then(|shown| shown.remaining)
-                                    {
-                                        Some(previous) => (previous + raw_left) * 0.5,
-                                        None => raw_left,
-                                    };
+                                    let smoothed =
+                                        match self.eta_shown.and_then(|shown| shown.remaining) {
+                                            Some(previous) => (previous + raw_left) * 0.5,
+                                            None => raw_left,
+                                        };
                                     // A shrinking workload can drop the estimate
                                     // fast; letting it climb more than 10% per
                                     // tick would spike on a stalled sample,
@@ -7755,12 +7728,14 @@ impl App {
                                         .and_then(|shown| shown.remaining)
                                         .map(|previous| previous * 1.1)
                                         .unwrap_or(f32::INFINITY);
-                                    Some(if smoothed > ceiling && !queue_grew {
-                                        ceiling
-                                    } else {
-                                        smoothed
-                                    }
-                                    .max(0.0))
+                                    Some(
+                                        if smoothed > ceiling && !queue_grew {
+                                            ceiling
+                                        } else {
+                                            smoothed
+                                        }
+                                        .max(0.0),
+                                    )
                                 }
                             };
                             self.eta_shown = Some(EtaView {
@@ -7993,9 +7968,7 @@ impl App {
             return;
         }
         let model = models::briefing_model();
-        if let Some(briefing) =
-            Self::load_briefing_cache(source.as_deref(), &lines, &model)
-        {
+        if let Some(briefing) = Self::load_briefing_cache(source.as_deref(), &lines, &model) {
             self.briefing = Some(BriefingState::Ready {
                 briefing,
                 lines,
@@ -8095,8 +8068,7 @@ impl App {
         if matches!(self.briefing, Some(BriefingState::Failed(_))) {
             self.report_after_summary = false;
         }
-        if self.report_after_summary && matches!(self.briefing, Some(BriefingState::Ready { .. }))
-        {
+        if self.report_after_summary && matches!(self.briefing, Some(BriefingState::Ready { .. })) {
             return Some(self.resume_report_after_summary());
         }
         None
@@ -8123,10 +8095,7 @@ impl App {
             (briefing_text(briefing, lines), cues, duration, target)
         };
         let Some(target) = target else {
-            self.toast = Some((
-                "Nowhere to save the summary".to_string(),
-                Instant::now(),
-            ));
+            self.toast = Some(("Nowhere to save the summary".to_string(), Instant::now()));
             return Task::none();
         };
         let stem = target
@@ -8164,8 +8133,7 @@ impl App {
 
     /// Continue a report whose summary had to be produced first.
     fn resume_report_after_summary(&mut self) -> Task<Message> {
-        if !self.report_after_summary
-            || !matches!(self.briefing, Some(BriefingState::Ready { .. }))
+        if !self.report_after_summary || !matches!(self.briefing, Some(BriefingState::Ready { .. }))
         {
             return Task::none();
         }
@@ -8229,7 +8197,8 @@ impl App {
             .file_stem()
             .and_then(|stem| stem.to_str())
             .unwrap_or("transcript");
-        let suggested = target.with_file_name(format!("{stem}-report.{}", options.format.extension()));
+        let suggested =
+            target.with_file_name(format!("{stem}-report.{}", options.format.extension()));
         let name = suggested
             .file_name()
             .and_then(|name| name.to_str())
@@ -8270,10 +8239,12 @@ impl App {
         }
         match myware_scribe_core::report::write(&path, report.format, &report.blocks) {
             Ok(()) => self.toast = Some((format!("Saved {}", path.display()), Instant::now())),
-            Err(error) => self.toast = Some((
-                format!("Could not save {}: {error}", path.display()),
-                Instant::now(),
-            )),
+            Err(error) => {
+                self.toast = Some((
+                    format!("Could not save {}: {error}", path.display()),
+                    Instant::now(),
+                ))
+            }
         }
         Task::none()
     }
@@ -8331,7 +8302,10 @@ impl App {
         self.modified = false;
         self.scroll_anim = None;
         self.reset_pane_geometry();
-        self.toast = Some(("Reverted to the initial transcript".to_string(), Instant::now()));
+        self.toast = Some((
+            "Reverted to the initial transcript".to_string(),
+            Instant::now(),
+        ));
         Task::none()
     }
 
@@ -8505,10 +8479,12 @@ impl App {
     /// The stable key labels attach to: the manifest path when there is one
     /// (it survives versions), else the audio path.
     fn label_key(entry: &RecentEntry) -> Option<String> {
-        entry
-            .manifest
-            .clone()
-            .or_else(|| entry.audio.as_deref().map(|path| path.display().to_string()))
+        entry.manifest.clone().or_else(|| {
+            entry
+                .audio
+                .as_deref()
+                .map(|path| path.display().to_string())
+        })
     }
 
     fn label_for_key(&self, key: &str) -> Vec<&LabelDef> {
@@ -8532,10 +8508,7 @@ impl App {
             return;
         };
         let Some(key) = Self::label_key(entry) else {
-            self.toast = Some((
-                "This item has no file to label".to_string(),
-                Instant::now(),
-            ));
+            self.toast = Some(("This item has no file to label".to_string(), Instant::now()));
             return;
         };
         self.labels_open = Some(LabelPicker {
@@ -8607,7 +8580,11 @@ impl App {
             return;
         };
         let key = picker.key.clone();
-        let mut ids = self.label_assignments.get(&key).cloned().unwrap_or_default();
+        let mut ids = self
+            .label_assignments
+            .get(&key)
+            .cloned()
+            .unwrap_or_default();
         if let Some(position) = ids.iter().position(|existing| existing == id) {
             ids.remove(position);
         } else {
@@ -8627,7 +8604,11 @@ impl App {
         let Some(key) = self.recent.get(index).and_then(Self::label_key) else {
             return;
         };
-        let mut ids = self.label_assignments.get(&key).cloned().unwrap_or_default();
+        let mut ids = self
+            .label_assignments
+            .get(&key)
+            .cloned()
+            .unwrap_or_default();
         if let Some(position) = ids.iter().position(|existing| existing == id) {
             ids.remove(position);
         } else {
@@ -8653,7 +8634,11 @@ impl App {
             ));
             return;
         };
-        let mut ids = self.label_assignments.get(&key).cloned().unwrap_or_default();
+        let mut ids = self
+            .label_assignments
+            .get(&key)
+            .cloned()
+            .unwrap_or_default();
         if !ids.contains(&id) {
             if ids.len() >= 8 {
                 self.toast = Some(("Up to 8 labels per file".to_string(), Instant::now()));
@@ -8720,8 +8705,15 @@ impl App {
                 }
             })
             .collect();
-        versions.sort_by(|a, b| b.current.cmp(&a.current).then(b.created_at.cmp(&a.created_at)));
-        self.versions_open = Some(VersionsDialog { row: index, versions });
+        versions.sort_by(|a, b| {
+            b.current
+                .cmp(&a.current)
+                .then(b.created_at.cmp(&a.created_at))
+        });
+        self.versions_open = Some(VersionsDialog {
+            row: index,
+            versions,
+        });
     }
 
     /// Show one version read-only. Nothing on disk is written.
@@ -9118,11 +9110,9 @@ impl App {
             PaneTab::History => self
                 .selected_recent
                 .filter(|index| *index < self.recent.len()),
-            PaneTab::Recordings => self.selected_recent.filter(|index| {
-                self.recent
-                    .get(*index)
-                    .is_some_and(|entry| entry.recording)
-            }),
+            PaneTab::Recordings => self
+                .selected_recent
+                .filter(|index| self.recent.get(*index).is_some_and(|entry| entry.recording)),
         }
     }
 
@@ -9164,9 +9154,11 @@ impl App {
             return Task::none();
         }
         let now = Instant::now();
-        let double = self.last_row_click.is_some_and(|(last_tab, last_index, at)| {
-            last_tab == tab && last_index == index && now.duration_since(at) <= ROW_DOUBLE_CLICK
-        });
+        let double = self
+            .last_row_click
+            .is_some_and(|(last_tab, last_index, at)| {
+                last_tab == tab && last_index == index && now.duration_since(at) <= ROW_DOUBLE_CLICK
+            });
         self.last_row_click = Some((tab, index, now));
         if double {
             self.last_row_click = None;
@@ -9225,11 +9217,10 @@ impl App {
                     .queue
                     .iter()
                     .position(|item| matches!(item.status, ItemStatus::Running));
-                let remembered = self
-                    .queue_focus
-                    .filter(|index| *index < self.queue.len());
-                self.selected =
-                    running.or(remembered).or_else(|| (!self.queue.is_empty()).then_some(0));
+                let remembered = self.queue_focus.filter(|index| *index < self.queue.len());
+                self.selected = running
+                    .or(remembered)
+                    .or_else(|| (!self.queue.is_empty()).then_some(0));
             }
             PaneTab::Favorites => {
                 if self.favorites_locked() {
@@ -9270,7 +9261,9 @@ impl App {
 
     /// Whether a row in any history list has a transcript to open.
     fn recent_row_opens(&self, index: usize) -> bool {
-        self.recent.get(index).is_some_and(|entry| entry.state == ItemState::Ready)
+        self.recent
+            .get(index)
+            .is_some_and(|entry| entry.state == ItemState::Ready)
             && self.recent_transcript_present(index)
     }
 
@@ -9625,10 +9618,12 @@ impl App {
                 self.mark_version_edited(&path);
                 self.toast = Some((format!("Saved {}", path.display()), Instant::now()));
             }
-            Err(error) => self.toast = Some((
-                format!("Could not save {}: {error}", path.display()),
-                Instant::now(),
-            )),
+            Err(error) => {
+                self.toast = Some((
+                    format!("Could not save {}: {error}", path.display()),
+                    Instant::now(),
+                ))
+            }
         }
         Task::none()
     }
@@ -9752,8 +9747,7 @@ impl App {
     }
 
     fn tab_cue_active(&self, tab: PaneTab) -> bool {
-        self.tab_cues[pane_tab_slot(tab)]
-            .is_some_and(|at| at.elapsed() < PANE_CUE)
+        self.tab_cues[pane_tab_slot(tab)].is_some_and(|at| at.elapsed() < PANE_CUE)
     }
 
     /// Whether a pane is inside its cue window.
@@ -9971,10 +9965,7 @@ impl App {
                 return Some(index);
             }
         }
-        let view = self
-            .selected_view
-            .as_ref()
-            .filter(|view| view.finished)?;
+        let view = self.selected_view.as_ref().filter(|view| view.finished)?;
         self.recent.iter().position(|entry| {
             entry.transcript.as_deref() == Some(view.source.as_path())
                 || entry.audio.as_deref() == Some(view.source.as_path())
@@ -10001,10 +9992,7 @@ impl App {
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_else(|| audio.display().to_string());
-            self.toast = Some((
-                format!("Audio file is missing: {name}"),
-                Instant::now(),
-            ));
+            self.toast = Some((format!("Audio file is missing: {name}"), Instant::now()));
             return None;
         }
         // A row for this audio is the same work; reuse it rather than adding a
@@ -10121,7 +10109,11 @@ impl App {
         // A transcript left open from History is not this tab's document; the
         // live file takes the pane. Done after the queue decisions above, so a
         // re-run still finds the history row it was asked for.
-        if self.selected_view.as_ref().is_some_and(|view| view.finished) {
+        if self
+            .selected_view
+            .as_ref()
+            .is_some_and(|view| view.finished)
+        {
             let focus = self.selected;
             self.return_to_live();
             self.selected = focus;
@@ -10192,7 +10184,9 @@ impl App {
             .queue
             .iter()
             .enumerate()
-            .filter(|(_, item)| matches!(item.status, ItemStatus::Pending | ItemStatus::Interrupted))
+            .filter(|(_, item)| {
+                matches!(item.status, ItemStatus::Pending | ItemStatus::Interrupted)
+            })
             .map(|(index, _)| index)
             .collect();
         // Free runs exactly one file per press: the selected pending item, or
@@ -10200,9 +10194,7 @@ impl App {
         let inputs: Vec<PathBuf> = if let Some(index) = targeted {
             self.queue
                 .get(index)
-                .filter(|item| {
-                    matches!(item.status, ItemStatus::Pending | ItemStatus::Interrupted)
-                })
+                .filter(|item| matches!(item.status, ItemStatus::Pending | ItemStatus::Interrupted))
                 .map(|item| vec![item.path.clone()])
                 .unwrap_or_default()
         } else if self.can(license::Feature::Batch) {
@@ -10413,7 +10405,9 @@ impl App {
         let mut placed = vec![false; self.recent.len()];
         for key in &self.favorite_order {
             if let Some(index) = self.recent.iter().enumerate().position(|(index, entry)| {
-                !placed[index] && entry.favorite && favorite_key(entry).as_deref() == Some(key.as_str())
+                !placed[index]
+                    && entry.favorite
+                    && favorite_key(entry).as_deref() == Some(key.as_str())
             }) {
                 placed[index] = true;
                 indices.push(index);
@@ -10604,7 +10598,11 @@ impl App {
         if stopping {
             ("Stop", true, "Stop recording")
         } else if self.record_lock() || self.run_kind == RunKind::Recording {
-            ("Record", false, "Finish the current recording before recording.")
+            (
+                "Record",
+                false,
+                "Finish the current recording before recording.",
+            )
         } else if matches!(self.status, Status::Running) {
             (
                 "Record",
@@ -10619,8 +10617,7 @@ impl App {
     /// A recording row can be retried when its take failed or never finished.
     fn retryable_recording(&self, index: usize) -> bool {
         self.recent.get(index).is_some_and(|entry| {
-            entry.recording
-                && (entry.state == ItemState::Failed || entry.transcript.is_none())
+            entry.recording && (entry.state == ItemState::Failed || entry.transcript.is_none())
         })
     }
 
@@ -10850,15 +10847,13 @@ impl App {
     fn preparing_surface(&self, scheme: &Scheme) -> Element<'_, Message> {
         let scheme = *scheme;
         let (label, fraction) = self.preparing_progress();
-        let mut body = column![
-            text("Preparing model\u{2026}")
-                .size(28)
-                .font(Font {
-                    weight: font::Weight::Bold,
-                    ..Font::DEFAULT
-                })
-                .color(scheme.ink),
-        ]
+        let mut body = column![text("Preparing model\u{2026}")
+            .size(28)
+            .font(Font {
+                weight: font::Weight::Bold,
+                ..Font::DEFAULT
+            })
+            .color(scheme.ink),]
         .spacing(theme::SPACE_SM)
         .align_x(iced::Alignment::Center);
 
@@ -10964,7 +10959,12 @@ impl App {
     }
 
     /// The big circular stop control shared by the countdown and the capture.
-    fn stop_control(&self, scheme: Scheme, diameter: f32, hint: &'static str) -> Element<'_, Message> {
+    fn stop_control(
+        &self,
+        scheme: Scheme,
+        diameter: f32,
+        hint: &'static str,
+    ) -> Element<'_, Message> {
         let button = button(
             container(icon_colored(
                 ICON_STOP_FILL,
@@ -10976,7 +10976,10 @@ impl App {
         .width(Length::Fixed(diameter))
         .height(Length::Fixed(diameter))
         .padding(0)
-        .on_press(self.recording_stop_message().unwrap_or(Message::StopRecording))
+        .on_press(
+            self.recording_stop_message()
+                .unwrap_or(Message::StopRecording),
+        )
         .style(move |theme, status| {
             let mut style = color_button(scheme.danger, scheme.on_accent)(theme, status);
             style.border.radius = PILL.into();
@@ -11175,7 +11178,11 @@ impl App {
             self.toast = Some(("This transcript is read-only".to_string(), Instant::now()));
             return Task::none();
         }
-        if self.line_edit.as_ref().is_some_and(|edit| edit.index == index) {
+        if self
+            .line_edit
+            .as_ref()
+            .is_some_and(|edit| edit.index == index)
+        {
             return Task::none();
         }
         // Moving the editor from one line to another commits the first.
@@ -11345,9 +11352,10 @@ impl App {
             return;
         }
         self.line_edit_document = None;
-        let changed = !self.edit_lines().get(edit.index).is_some_and(|line| {
-            line.speaker == speaker && line_text(line) == text
-        });
+        let changed = !self
+            .edit_lines()
+            .get(edit.index)
+            .is_some_and(|line| line.speaker == speaker && line_text(line) == text);
         if changed {
             let mut lines = self.edit_lines().to_vec();
             self.modified = true;
@@ -11440,9 +11448,10 @@ impl App {
         if text.is_empty() {
             return false;
         }
-        let unchanged = self.edit_lines().get(index).is_some_and(|line| {
-            line.speaker == speaker && line_text(line) == text
-        });
+        let unchanged = self
+            .edit_lines()
+            .get(index)
+            .is_some_and(|line| line.speaker == speaker && line_text(line) == text);
         if unchanged {
             return false;
         }
@@ -12050,9 +12059,7 @@ impl App {
                         // Detected count for display; requested count kept
                         // separately so a re-run can prefill what the user
                         // actually asked for (auto stays auto).
-                        let speakers = u8::try_from(stats.speakers)
-                            .ok()
-                            .filter(|count| *count > 0);
+                        let speakers = u8::try_from(stats.speakers).ok().filter(|count| *count > 0);
                         let speakers_requested = stats
                             .num_speakers
                             .and_then(|count| u8::try_from(count).ok());
@@ -12096,10 +12103,8 @@ impl App {
                         if row_path.is_some() {
                             // Inserting at the top moves every open row down;
                             // keep the focused one on the document it names.
-                            let viewed = self
-                                .selected_view
-                                .as_ref()
-                                .map(|view| view.source.clone());
+                            let viewed =
+                                self.selected_view.as_ref().map(|view| view.source.clone());
                             let history_index = self.merge_recent(RecentEntry {
                                 audio,
                                 transcript: Some(transcript),
@@ -12145,8 +12150,7 @@ impl App {
                         self.stage = "error".to_string();
                         self.stage_id = "error".to_string();
                         self.status = Status::Error(message.clone());
-                        self.toast =
-                            Some((format!("Recording failed: {message}"), Instant::now()));
+                        self.toast = Some((format!("Recording failed: {message}"), Instant::now()));
                         self.save_queue();
                     } else {
                         let was_gpu = self.gpu_selected();
@@ -12489,8 +12493,8 @@ impl App {
             }
         }
         const DIARIZE_FLOOR_SECONDS: f64 = 0.5;
-        let diarized = stats.num_speakers != Some(1)
-            && stats.diarize_seconds >= DIARIZE_FLOOR_SECONDS;
+        let diarized =
+            stats.num_speakers != Some(1) && stats.diarize_seconds >= DIARIZE_FLOOR_SECONDS;
         if diarized {
             let sample = (stats.diarize_seconds / stats.audio_seconds) as f32;
             self.diarize_prior = Some(match self.diarize_prior {
@@ -12535,8 +12539,7 @@ impl App {
                     let audio_left = (self.work_total - self.work_done).max(0.0) as f32;
                     // Diarization runs beside ASR in the overlap schedule and
                     // can finish after it; only count it while it is mid-flight.
-                    let diarizing =
-                        self.diarize_fraction > 0.0 && self.diarize_fraction < 1.0;
+                    let diarizing = self.diarize_fraction > 0.0 && self.diarize_fraction < 1.0;
                     let diarize_left = if diarizing {
                         self.diarize_remaining(duration).unwrap_or(0.0)
                     } else {
@@ -12589,7 +12592,9 @@ impl App {
         let remaining = current.map(|current| current + queued);
         Some(EtaView {
             phase,
-            remaining: remaining.filter(|left| left.is_finite()).map(|left| left.max(0.0)),
+            remaining: remaining
+                .filter(|left| left.is_finite())
+                .map(|left| left.max(0.0)),
         })
     }
 
@@ -12973,7 +12978,10 @@ impl App {
             return None;
         }
         let Some(issue) = self.follow_issue else {
-            return Some(FollowTarget { y: desired, centred });
+            return Some(FollowTarget {
+                y: desired,
+                centred,
+            });
         };
         // Edge-triggered. If the target is the one we last asked for there is
         // nothing to do: either the scroll landed (the reported offset is only
@@ -12990,7 +12998,10 @@ impl App {
         if same && (issue.retried || issue.at.elapsed() < FOLLOW_MIN_INTERVAL) {
             return None;
         }
-        Some(FollowTarget { y: desired, centred })
+        Some(FollowTarget {
+            y: desired,
+            centred,
+        })
     }
 
     /// Centred target for a playback line, using a row height that only moves
@@ -13178,9 +13189,8 @@ impl App {
     /// one step of lag: the scrollbar reports the previous step while the next
     /// one is being issued.
     fn glide_covers(&self, offset: f32) -> bool {
-        self.scroll_anim.is_some_and(|anim| {
-            (offset - anim.expected).abs() <= FOLLOW_STUCK_STEP + anim.step
-        })
+        self.scroll_anim
+            .is_some_and(|anim| (offset - anim.expected).abs() <= FOLLOW_STUCK_STEP + anim.step)
     }
 
     /// One step of the running glide, or `None` when it is not due yet (the
@@ -13923,9 +13933,7 @@ impl App {
             });
         // The panel tracks the pointer so a right-click can hang its menu at
         // the pointer instead of a fixed corner.
-        mouse_area(panel)
-            .on_move(Message::PanelPointerMoved)
-            .into()
+        mouse_area(panel).on_move(Message::PanelPointerMoved).into()
     }
 
     /// The row above the tabs: adding on the left, recording on the right.
@@ -14116,21 +14124,16 @@ impl App {
                     favorites_selected,
                     favorites_enabled
                 ),
-                container(
-                    text("Pro")
-                        .size(9)
-                        .wrapping(NO_WRAP)
-                        .color(scheme.pink),
-                )
-                .padding([1, 3])
-                .style(move |_theme| container::Style {
-                    border: iced::border::Border {
-                        color: scheme.pink,
-                        width: 1.0,
-                        radius: 4.0.into(),
-                    },
-                    ..container::Style::default()
-                }),
+                container(text("Pro").size(9).wrapping(NO_WRAP).color(scheme.pink),)
+                    .padding([1, 3])
+                    .style(move |_theme| container::Style {
+                        border: iced::border::Border {
+                            color: scheme.pink,
+                            width: 1.0,
+                            radius: 4.0.into(),
+                        },
+                        ..container::Style::default()
+                    }),
             ]
             .spacing(3)
             .align_y(iced::Alignment::Center)
@@ -14221,10 +14224,7 @@ impl App {
         let scheme = *scheme;
         let running = matches!(self.status, Status::Running);
         let has_queue = !self.queue.is_empty();
-        let can_start = !running
-            && !self.transcribe_blocked()
-            && has_queue
-            && self.models_ready();
+        let can_start = !running && !self.transcribe_blocked() && has_queue && self.models_ready();
 
         // Clear is queue state, so it lives here and nowhere else. It is quiet:
         // a small text action under the list, not a toolbar button.
@@ -14385,8 +14385,8 @@ impl App {
         let now = unix_secs();
         // Free sees only the live transcript during a run: the rows stay
         // visible but dimmed, and the click says why (see `OpenRecent`).
-        let locked = matches!(self.status, Status::Running)
-            && self.shows(license::Audience::FreeOnly);
+        let locked =
+            matches!(self.status, Status::Running) && self.shows(license::Audience::FreeOnly);
 
         let body: Element<Message> = if self.recent.is_empty() {
             self.history_empty_state(&scheme)
@@ -14428,9 +14428,7 @@ impl App {
             action(
                 row![
                     icon(ICON_TRASH, 12.0),
-                    text("Clear history")
-                        .size(theme::TEXT_XS)
-                        .wrapping(NO_WRAP),
+                    text("Clear history").size(theme::TEXT_XS).wrapping(NO_WRAP),
                 ]
                 .spacing(4)
                 .align_y(iced::Alignment::Center),
@@ -14474,10 +14472,7 @@ impl App {
         if indices.is_empty() {
             let empty = self.label_filter_empty_state(&scheme);
             return match filter_bar {
-                Some(bar) => column![bar, empty]
-                    .spacing(8)
-                    .height(Length::Fill)
-                    .into(),
+                Some(bar) => column![bar, empty].spacing(8).height(Length::Fill).into(),
                 None => empty,
             };
         }
@@ -14610,8 +14605,8 @@ impl App {
     /// Recordings: takes from the microphone, newest first.
     fn recordings_tab(&self, scheme: &Scheme) -> Element<'_, Message> {
         let scheme = *scheme;
-        let linked = matches!(self.status, Status::Running)
-            && self.shows(license::Audience::FreeOnly);
+        let linked =
+            matches!(self.status, Status::Running) && self.shows(license::Audience::FreeOnly);
         let indices = self.recording_indices();
         if indices.is_empty() {
             return self.recordings_empty_state(&scheme);
@@ -14623,7 +14618,11 @@ impl App {
             &scheme,
             format!(
                 "{count} {}",
-                if count == 1 { "recording" } else { "recordings" }
+                if count == 1 {
+                    "recording"
+                } else {
+                    "recordings"
+                }
             ),
         );
         column![body, horizontal_rule(1), footer]
@@ -14757,7 +14756,9 @@ impl App {
         container(
             column![
                 icon_colored(ICON_STAR, 20.0, scheme.muted),
-                text("Nothing starred").size(theme::TEXT_SM).color(scheme.text),
+                text("Nothing starred")
+                    .size(theme::TEXT_SM)
+                    .color(scheme.text),
                 text("No favorites yet \u{2014} star a transcript or recording.")
                     .size(theme::TEXT_XS)
                     .color(scheme.muted)
@@ -14840,7 +14841,10 @@ impl App {
             meta_color
         };
         let name_color = if locked {
-            Color { a: 0.55, ..scheme.text }
+            Color {
+                a: 0.55,
+                ..scheme.text
+            }
         } else {
             scheme.text
         };
@@ -14857,16 +14861,10 @@ impl App {
             action(icon_colored(
                 if favorite { ICON_STAR_FILL } else { ICON_STAR },
                 12.0,
-                if favorite {
-                    scheme.star
-                } else {
-                    scheme.muted
-                },
+                if favorite { scheme.star } else { scheme.muted },
             ))
             .padding([2, 4])
-            .on_press_maybe(
-                (!record_locked).then_some(Message::ToggleFavorite(index)),
-            )
+            .on_press_maybe((!record_locked).then_some(Message::ToggleFavorite(index)))
             .style(subtle_icon_button),
             if favorite {
                 "Remove from Favorites"
@@ -14981,27 +14979,21 @@ impl App {
         } else {
             Color::TRANSPARENT
         };
-        let row = container(
-            column![title_row, details]
-                .spacing(1)
-                .width(Length::Fill),
-        )
-        .padding([6, 8])
-        .width(Length::Fill)
-        .style(move |_theme| container::Style {
-            background: Some(background.into()),
-            text_color: Some(scheme.text),
-            border: iced::border::Border {
-                color: border_color,
-                width: 1.0,
-                radius: 10.0.into(),
-            },
-            ..container::Style::default()
-        });
+        let row = container(column![title_row, details].spacing(1).width(Length::Fill))
+            .padding([6, 8])
+            .width(Length::Fill)
+            .style(move |_theme| container::Style {
+                background: Some(background.into()),
+                text_color: Some(scheme.text),
+                border: iced::border::Border {
+                    color: border_color,
+                    width: 1.0,
+                    radius: 10.0.into(),
+                },
+                ..container::Style::default()
+            });
         let interactive = openable
-            || (tab == PaneTab::Recordings
-                && self.retryable_recording(index)
-                && audio_present);
+            || (tab == PaneTab::Recordings && self.retryable_recording(index) && audio_present);
         let area = mouse_area(row)
             .interaction(if interactive && !record_locked {
                 mouse::Interaction::Pointer
@@ -15328,8 +15320,10 @@ impl App {
             .iter()
             .find(|item| matches!(item.status, ItemStatus::Running))
             .and_then(|item| item.audio.as_deref());
-        let already_running =
-            entry.audio.as_deref().is_some_and(|audio| Some(audio) == running_audio);
+        let already_running = entry
+            .audio
+            .as_deref()
+            .is_some_and(|audio| Some(audio) == running_audio);
         let queue_enabled = audio_present && !already_running && !locked;
         let queue_hint = if !audio_present {
             Some("The audio file is missing.")
@@ -15421,13 +15415,7 @@ impl App {
                 retranscribe,
                 reveal_transcript,
                 reveal_audio,
-                row(
-                    "Unfavorite",
-                    true,
-                    None,
-                    Message::ToggleFavorite(index),
-                )
-                .separated(),
+                row("Unfavorite", true, None, Message::ToggleFavorite(index)).separated(),
             ],
             PaneTab::Recordings => vec![
                 copy_text,
@@ -15445,15 +15433,7 @@ impl App {
             ],
         };
         if self.can(license::Feature::Labels) {
-            rows.push(
-                row(
-                    "Add label\u{2026}",
-                    true,
-                    None,
-                    Message::OpenLabelSubmenu,
-                )
-                .separated(),
-            );
+            rows.push(row("Add label\u{2026}", true, None, Message::OpenLabelSubmenu).separated());
         }
         rows.push(
             row(
@@ -15515,9 +15495,7 @@ impl App {
 
         let (meta, meta_color) = match &item.status {
             ItemStatus::Pending => (format!("{duration} \u{00b7} Queued"), scheme.muted),
-            ItemStatus::Interrupted => {
-                (format!("{duration} \u{00b7} Interrupted"), scheme.muted)
-            }
+            ItemStatus::Interrupted => (format!("{duration} \u{00b7} Interrupted"), scheme.muted),
             ItemStatus::Running => (
                 format!(
                     "{duration} \u{00b7} Transcribing {:.0}%",
@@ -15542,9 +15520,7 @@ impl App {
             ItemStatus::Running => {
                 queue_status_badge(ICON_HOURGLASS, 14.0, scheme.track, scheme.text)
             }
-            ItemStatus::Done => {
-                queue_status_badge(ICON_CHECK, 14.0, scheme.track, scheme.green)
-            }
+            ItemStatus::Done => queue_status_badge(ICON_CHECK, 14.0, scheme.track, scheme.green),
             ItemStatus::Failed(_) => {
                 queue_status_badge(ICON_X, 15.0, scheme.danger, scheme.on_accent)
             }
@@ -15613,7 +15589,9 @@ impl App {
             content = content.push(
                 self.tip(
                     action(icon(ICON_RETRY, 12.0))
-                        .on_press_maybe((!running && !record_locked).then_some(Message::RetryItem(index)))
+                        .on_press_maybe(
+                            (!running && !record_locked).then_some(Message::RetryItem(index)),
+                        )
                         .style(subtle_icon_button),
                     if matches!(item.status, ItemStatus::Interrupted) {
                         match self
@@ -15837,8 +15815,7 @@ impl App {
         let above = editor_rank.filter(|rank| *rank < start);
         let below = editor_rank.filter(|rank| *rank >= end);
         let top_height = above.map_or(start, |rank| rank) as f32 * line_height;
-        let bottom_height =
-            below.map_or(total - end, |rank| total - rank - 1) as f32 * line_height;
+        let bottom_height = below.map_or(total - end, |rank| total - rank - 1) as f32 * line_height;
         // Remember the geometry we asked for so the next frame can measure the
         // real height of the rendered window.
         self.pane_window
@@ -15909,8 +15886,7 @@ impl App {
                 // edge: it sits against the bubble's inner side and appears
                 // only while the row is hovered, so the playhead row does not
                 // carry a button the pointer is not on.
-                let swap =
-                    (!single_speaker && hovered).then(|| sms_swap_button(idx, &scheme));
+                let swap = (!single_speaker && hovered).then(|| sms_swap_button(idx, &scheme));
                 let mut content_row = row![]
                     .spacing(theme::SPACE_SM)
                     .align_y(iced::Alignment::Center)
@@ -16040,14 +16016,7 @@ impl App {
             }
             return content.into();
         }
-        inline_line_edit_row(
-            &row.content,
-            &stamp,
-            &row.speaker,
-            accent,
-            scheme,
-            size,
-        )
+        inline_line_edit_row(&row.content, &stamp, &row.speaker, accent, scheme, size)
     }
 
     /// Width the right-hand pane has to work with: the window less the queue
@@ -16109,12 +16078,9 @@ impl App {
         // width that label reserves, so the commit button matches the row of
         // transcript actions beneath the pane.
         let done = action(
-            row![
-                icon(ICON_CHECK, 14.0),
-                text("Done").wrapping(NO_WRAP)
-            ]
-            .spacing(3)
-            .align_y(iced::Alignment::Center),
+            row![icon(ICON_CHECK, 14.0), text("Done").wrapping(NO_WRAP)]
+                .spacing(3)
+                .align_y(iced::Alignment::Center),
         )
         .on_press_maybe(allowed.then_some(Message::DoneLineEdit))
         .width(Length::Fixed(action_width("Reveal")))
@@ -16243,15 +16209,13 @@ impl App {
         let running_now = matches!(self.status, Status::Running);
         let controls = !running_now;
         let edit: Element<Message> = action(
-            container(
-                text("Edit")
-                    .wrapping(NO_WRAP)
-                    .color(if !controls || !self.can(license::Feature::Editing) {
-                        scheme.muted
-                    } else {
-                        scheme.text
-                    }),
-            )
+            container(text("Edit").wrapping(NO_WRAP).color(
+                if !controls || !self.can(license::Feature::Editing) {
+                    scheme.muted
+                } else {
+                    scheme.text
+                },
+            ))
             .width(Length::Fill)
             .center_x(Length::Fill),
         )
@@ -16326,10 +16290,15 @@ impl App {
         action(
             container(
                 row![
-                    text(label)
-                        .wrapping(NO_WRAP)
-                        .color(if enabled { scheme.text } else { scheme.muted }),
-                    icon(if open { ICON_CARET_UP } else { ICON_CARET_DOWN }, theme::TEXT_XS),
+                    text(label).wrapping(NO_WRAP).color(if enabled {
+                        scheme.text
+                    } else {
+                        scheme.muted
+                    }),
+                    icon(
+                        if open { ICON_CARET_UP } else { ICON_CARET_DOWN },
+                        theme::TEXT_XS
+                    ),
                 ]
                 .spacing(theme::SPACE_XS)
                 .align_y(iced::Alignment::Center),
@@ -17074,10 +17043,7 @@ impl App {
         // Directly after the next arrow, with the row's normal gap: no reserved
         // slot, so "3 / 12" reads as part of the navigation rather than as a
         // label parked at the edge of the row.
-        let status = text(status)
-            .size(11)
-            .wrapping(NO_WRAP)
-            .color(status_color);
+        let status = text(status).size(11).wrapping(NO_WRAP).color(status_color);
         let controls = row![query_input, prev, next, status]
             .spacing(theme::SPACE_SM)
             .align_y(iced::Alignment::Center)
@@ -17285,9 +17251,7 @@ impl App {
         } else {
             (
                 "Transcription models are missing".to_string(),
-                format!(
-                    "Missing: {missing}. One-time download. Audio never leaves this device."
-                ),
+                format!("Missing: {missing}. One-time download. Audio never leaves this device."),
             )
         };
 
@@ -17717,11 +17681,9 @@ impl App {
                 height += theme::SPACE_LG;
             }
         }
-        let footer = row![
-            action_text("Close")
-                .on_press(Message::CloseSummary)
-                .style(color_button(scheme.blue, scheme.on_accent)),
-        ]
+        let footer = row![action_text("Close")
+            .on_press(Message::CloseSummary)
+            .style(color_button(scheme.blue, scheme.on_accent)),]
         .spacing(theme::SPACE_MD)
         .align_y(iced::Alignment::Center);
 
@@ -17752,7 +17714,10 @@ impl App {
     /// draw a scrim over nothing. The caller falls back to the bare screen.
     fn delete_line_dialog(&self, scheme: &Scheme) -> Option<Element<'_, Message>> {
         let scheme = *scheme;
-        let row = self.line_edit.as_ref().and_then(|edit| edit.current_row())?;
+        let row = self
+            .line_edit
+            .as_ref()
+            .and_then(|edit| edit.current_row())?;
         let preview = row.content.text().trim_end().replace(['\n', '\r'], " ");
         let preview = ellipsize(preview.trim(), 72);
         let speaker = row.speaker.trim();
@@ -17773,9 +17738,7 @@ impl App {
         };
         let body = column![
             text("Delete line?").size(20),
-            text(sentence)
-                .size(theme::TEXT_SM)
-                .color(scheme.muted),
+            text(sentence).size(theme::TEXT_SM).color(scheme.muted),
             container(
                 text(preview)
                     .size(theme::TEXT_SM)
@@ -17867,16 +17830,13 @@ impl App {
         for label in labels.iter().take(3) {
             let color = speaker_palette(label.color as usize, &scheme);
             chips = chips.push(
-                container(
-                    text(label.name.clone())
-                        .size(10)
-                        .wrapping(NO_WRAP)
-                        .color(if theme::is_dark_scheme(&scheme) {
-                            scheme.text
-                        } else {
-                            scheme.on_accent
-                        }),
-                )
+                container(text(label.name.clone()).size(10).wrapping(NO_WRAP).color(
+                    if theme::is_dark_scheme(&scheme) {
+                        scheme.text
+                    } else {
+                        scheme.on_accent
+                    },
+                ))
                 .padding([1, 5])
                 .style(move |_theme| container::Style {
                     background: Some(color.into()),
@@ -17984,11 +17944,9 @@ impl App {
             input,
             list_area,
             right_aligned(
-                row![
-                    action_text("Close")
-                        .on_press(Message::CloseLabels)
-                        .style(pill_button_secondary),
-                ]
+                row![action_text("Close")
+                    .on_press(Message::CloseLabels)
+                    .style(pill_button_secondary),]
                 .spacing(theme::SPACE_MD),
             ),
         ]
@@ -18102,19 +18060,17 @@ impl App {
         .spacing(theme::SPACE_MD)
         .align_y(iced::Alignment::Center)
         .width(Length::Fill);
-        body = body
-            .push(file_type)
-            .push(right_aligned(
-                row![
-                    action_text("Cancel")
-                        .on_press(Message::CloseReport)
-                        .style(pill_button_secondary),
-                    action_text("Save to\u{2026}")
-                        .on_press(Message::SaveReport)
-                        .style(color_button(scheme.blue, scheme.on_accent)),
-                ]
-                .spacing(theme::SPACE_MD),
-            ));
+        body = body.push(file_type).push(right_aligned(
+            row![
+                action_text("Cancel")
+                    .on_press(Message::CloseReport)
+                    .style(pill_button_secondary),
+                action_text("Save to\u{2026}")
+                    .on_press(Message::SaveReport)
+                    .style(color_button(scheme.blue, scheme.on_accent)),
+            ]
+            .spacing(theme::SPACE_MD),
+        ));
         modal_card(body, 460.0, scheme)
     }
 
@@ -18221,9 +18177,7 @@ impl App {
                     .width(Length::Fill)
                     .padding(0)
                     .on_press_maybe(exists.then_some(Message::PreviewVersion(id)))
-                    .style(move |theme, status| {
-                        menu_item_style(scheme, exists)(theme, status)
-                    }),
+                    .style(move |theme, status| menu_item_style(scheme, exists)(theme, status)),
             );
         }
         let current_edited = dialog
@@ -18353,23 +18307,18 @@ impl App {
                 scheme,
             ));
 
-        let mut body = column![
-            text("File info").size(20).color(scheme.text),
-            fields,
-        ]
-        .spacing(theme::SPACE_LG)
-        .width(Length::Fill);
+        let mut body = column![text("File info").size(20).color(scheme.text), fields,]
+            .spacing(theme::SPACE_LG)
+            .width(Length::Fill);
 
         if !info.versions.is_empty() {
-            let mut versions = column![
-                text("Versions")
-                    .size(theme::TEXT_SM)
-                    .font(Font {
-                        weight: font::Weight::Bold,
-                        ..Font::DEFAULT
-                    })
-                    .color(scheme.text),
-            ]
+            let mut versions = column![text("Versions")
+                .size(theme::TEXT_SM)
+                .font(Font {
+                    weight: font::Weight::Bold,
+                    ..Font::DEFAULT
+                })
+                .color(scheme.text),]
             .spacing(4)
             .width(Length::Fill);
             for line in &info.versions {
@@ -18481,12 +18430,10 @@ impl App {
             if items.is_empty() {
                 continue;
             }
-            content = content.push(
-                text(heading.to_string()).size(theme::TEXT_SM).font(Font {
-                    weight: font::Weight::Bold,
-                    ..Font::DEFAULT
-                }),
-            );
+            content = content.push(text(heading.to_string()).size(theme::TEXT_SM).font(Font {
+                weight: font::Weight::Bold,
+                ..Font::DEFAULT
+            }));
             for item in items {
                 let cite = myware_briefing::citation(item, lines).unwrap_or_default();
                 content = content.push(
@@ -18546,11 +18493,9 @@ impl App {
                                     border: iced::border::rounded(4.0),
                                 }),
                         )
-                        .push(right_aligned(row![
-                            action_text("Cancel")
-                                .on_press(Message::CancelModelDownload)
-                                .style(pill_button_secondary),
-                        ]));
+                        .push(right_aligned(row![action_text("Cancel")
+                            .on_press(Message::CancelModelDownload)
+                            .style(pill_button_secondary),]));
                 } else if download::briefing_ready() {
                     body = body.push(right_aligned(
                         row![
@@ -18582,7 +18527,11 @@ impl App {
             }
             Some(BriefingState::Running(run)) => {
                 body = body
-                    .push(text(run.stage.clone()).size(theme::TEXT_SM).color(scheme.text))
+                    .push(
+                        text(run.stage.clone())
+                            .size(theme::TEXT_SM)
+                            .color(scheme.text),
+                    )
                     .push(
                         progress_bar(0.0..=1.0, run.fraction)
                             .height(Length::Fixed(8.0))
@@ -18604,21 +18553,15 @@ impl App {
                 // the finished dialog uses, so the wait is visibly productive.
                 if !run.partial.is_empty() {
                     body = body
-                        .push(
-                            text("So far")
-                                .size(theme::TEXT_SM)
-                                .font(Font {
-                                    weight: font::Weight::Bold,
-                                    ..Font::DEFAULT
-                                }),
-                        )
+                        .push(text("So far").size(theme::TEXT_SM).font(Font {
+                            weight: font::Weight::Bold,
+                            ..Font::DEFAULT
+                        }))
                         .push(self.briefing_items(&run.partial, &run.lines, &scheme, 220.0));
                 }
-                body = body.push(right_aligned(row![
-                    action_text("Cancel")
-                        .on_press(Message::CloseBriefing)
-                        .style(pill_button_secondary),
-                ]));
+                body = body.push(right_aligned(row![action_text("Cancel")
+                    .on_press(Message::CloseBriefing)
+                    .style(pill_button_secondary),]));
             }
             Some(BriefingState::Failed(message)) => {
                 body = body
@@ -18637,7 +18580,9 @@ impl App {
                         .spacing(theme::SPACE_MD),
                     ));
             }
-            Some(BriefingState::Ready { briefing, lines, .. }) => {
+            Some(BriefingState::Ready {
+                briefing, lines, ..
+            }) => {
                 body = body.push(self.briefing_items(briefing, lines, &scheme, 360.0));
                 // The same formats the transcript's Export as offers, with
                 // their extensions at the trailing edge.
@@ -18690,10 +18635,8 @@ impl App {
 
     fn vocabulary_dialog(&self, scheme: &Scheme) -> Element<'_, Message> {
         let scheme = *scheme;
-        let (parsed, bad) = Vocabulary::parse_fields(
-            &self.vocab_terms.text(),
-            &self.vocab_replacements.text(),
-        );
+        let (parsed, bad) =
+            Vocabulary::parse_fields(&self.vocab_terms.text(), &self.vocab_replacements.text());
         let (_, dropped) =
             parsed.prompt_with_dropped(myware_scribe_core::vocabulary::PROMPT_BUDGET);
         let can_save = bad.is_empty();
@@ -18726,12 +18669,8 @@ impl App {
         ]
         .spacing(theme::SPACE_XS);
 
-        let mut body = column![
-            text("Dictionary").size(20),
-            terms,
-            replacements,
-        ]
-        .spacing(theme::SPACE_XL);
+        let mut body =
+            column![text("Dictionary").size(20), terms, replacements,].spacing(theme::SPACE_XL);
 
         if !bad.is_empty() {
             body = body.push(
@@ -18909,22 +18848,18 @@ impl App {
         );
 
         let follow_on = self.follow_playhead;
-        let follow = settings_control(
-            toggle_button(
-                if follow_on { "On" } else { "Off" },
-                follow_on,
-                Message::ToggleFollowPlayhead,
-            ),
-        );
+        let follow = settings_control(toggle_button(
+            if follow_on { "On" } else { "Off" },
+            follow_on,
+            Message::ToggleFollowPlayhead,
+        ));
 
         let timestamps_on = self.show_timestamps;
-        let timestamps = settings_control(
-            toggle_button(
-                if timestamps_on { "On" } else { "Off" },
-                timestamps_on,
-                Message::TimestampsToggled(!timestamps_on),
-            ),
-        );
+        let timestamps = settings_control(toggle_button(
+            if timestamps_on { "On" } else { "Off" },
+            timestamps_on,
+            Message::TimestampsToggled(!timestamps_on),
+        ));
         let normalize_on = self.normalize;
         let normalize = settings_control(toggle_button(
             if normalize_on { "On" } else { "Off" },
@@ -18952,13 +18887,11 @@ impl App {
         };
 
         let notifications_on = self.notifications;
-        let notifications = settings_control(
-            toggle_button(
-                if notifications_on { "On" } else { "Off" },
-                notifications_on,
-                Message::NotificationsToggled(!notifications_on),
-            ),
-        );
+        let notifications = settings_control(toggle_button(
+            if notifications_on { "On" } else { "Off" },
+            notifications_on,
+            Message::NotificationsToggled(!notifications_on),
+        ));
 
         let location = self
             .output_dir
@@ -19273,8 +19206,10 @@ impl App {
         let submenu = submenu_spec.map(|(row, entries)| {
             let separators = entries.iter().filter(|row| row.separator_before).count() as f32;
             let sub_height = entries.len() as f32 * ROW_MENU_ROW_HEIGHT + separators * 3.0 + 16.0;
-            let sub_x = (x + ROW_MENU_WIDTH + 4.0)
-                .clamp(0.0, (self.window_size.width - ROW_MENU_WIDTH - 8.0).max(0.0));
+            let sub_x = (x + ROW_MENU_WIDTH + 4.0).clamp(
+                0.0,
+                (self.window_size.width - ROW_MENU_WIDTH - 8.0).max(0.0),
+            );
             let sub_y = (y + 8.0 + row as f32 * ROW_MENU_ROW_HEIGHT)
                 .clamp(0.0, (self.window_size.height - sub_height - 8.0).max(0.0));
             container(row_menu_card(entries, *scheme, false))
@@ -20470,8 +20405,6 @@ fn header_logo_handle() -> iced::widget::image::Handle {
     .clone()
 }
 
-
-
 /// Queue status indicator: a glyph on a filled circular badge, so the running
 /// arrow and completed check stand out without changing the row text size.
 fn queue_status_badge(
@@ -20902,14 +20835,6 @@ fn feature_vignette_local(scheme: Scheme) -> Element<'static, Message> {
     .into()
 }
 
-
-
-
-
-
-
-
-
 /// Abstract waveform used by the review slide: deterministic, no audio needed.
 struct DeckWaveform {
     track: Color,
@@ -21102,9 +21027,7 @@ fn drop_overlay<'a>(
     stack![base.into(), overlay].into()
 }
 
-
 /// Standard dialog surface shared by every modal.
-
 
 fn settings_control<'a>(control: impl Into<Element<'a, Message>>) -> Element<'a, Message> {
     container(control)
@@ -21124,7 +21047,6 @@ fn settings_section_label<'a>(label: &'a str, scheme: Scheme) -> Element<'a, Mes
         .color(scheme.muted)
         .into()
 }
-
 
 /// The surface shared by the Summary and Help dialogs: no built-in padding, so
 /// each sheet can draw full-width header and footer rules.
@@ -21292,19 +21214,11 @@ fn report_metric_row<'a>(label: &'a str, value: String, scheme: Scheme) -> Eleme
     .into()
 }
 
-
 /// A full path and whether it is on disk. Paths wrap rather than ellipsize:
 /// the whole path is what the popup exists to show.
-fn info_path_value<'a>(
-    path: Option<&Path>,
-    present: bool,
-    scheme: Scheme,
-) -> Element<'a, Message> {
+fn info_path_value<'a>(path: Option<&Path>, present: bool, scheme: Scheme) -> Element<'a, Message> {
     let Some(path) = path else {
-        return text("None")
-            .size(theme::TEXT_XS)
-            .color(scheme.muted)
-            .into();
+        return text("None").size(theme::TEXT_XS).color(scheme.muted).into();
     };
     column![
         text(path.display().to_string())
@@ -21312,10 +21226,14 @@ fn info_path_value<'a>(
             .wrapping(iced::widget::text::Wrapping::WordOrGlyph)
             .color(scheme.text)
             .width(Length::Fill),
-        text(if present { "On disk" } else { "Missing on disk" })
-            .size(theme::TEXT_2XS)
-            .wrapping(NO_WRAP)
-            .color(if present { scheme.muted } else { scheme.danger }),
+        text(if present {
+            "On disk"
+        } else {
+            "Missing on disk"
+        })
+        .size(theme::TEXT_2XS)
+        .wrapping(NO_WRAP)
+        .color(if present { scheme.muted } else { scheme.danger }),
     ]
     .spacing(2)
     .width(Length::Fill)
@@ -21439,8 +21357,6 @@ fn report_meta_row<'a>(label: &'a str, value: &'a str, scheme: Scheme) -> Elemen
     .width(Length::Fill)
     .into()
 }
-
-
 
 fn link_button(label: String, url: String, scheme: Scheme) -> Element<'static, Message> {
     mouse_area(
@@ -21905,18 +21821,13 @@ fn report_blocks(content: &ReportContent<'_>) -> Vec<ReportBlock> {
     if let Some((briefing, lines)) = content.summary {
         blocks.push(ReportBlock::Heading("Summary".to_string()));
         if !briefing.overview.trim().is_empty() {
-            blocks.push(ReportBlock::Paragraph(
-                briefing.overview.trim().to_string(),
-            ));
+            blocks.push(ReportBlock::Paragraph(briefing.overview.trim().to_string()));
         }
         for item in &briefing.points {
             let cite = myware_briefing::citation(item, lines)
                 .map(|range| format!(" ({range})"))
                 .unwrap_or_default();
-            blocks.push(ReportBlock::Bullet(format!(
-                "{}{cite}",
-                item.text.trim()
-            )));
+            blocks.push(ReportBlock::Bullet(format!("{}{cite}", item.text.trim())));
         }
     }
 
@@ -21925,9 +21836,9 @@ fn report_blocks(content: &ReportContent<'_>) -> Vec<ReportBlock> {
         if content.merge_lines {
             let mut current: Option<(String, Option<f32>, Vec<String>)> = None;
             let flush = |blocks: &mut Vec<ReportBlock>,
-                             speaker: String,
-                             start: Option<f32>,
-                             texts: Vec<String>| {
+                         speaker: String,
+                         start: Option<f32>,
+                         texts: Vec<String>| {
                 blocks.push(ReportBlock::Paragraph(report_line(
                     &speaker,
                     start,
@@ -22078,7 +21989,6 @@ struct FooterAction {
     message: Option<Message>,
     tooltip: &'static str,
 }
-
 
 /// Distinct speaker names in a turn list, clamped to the `u8` the history
 /// stores. `None` when there are no turns to count.
@@ -22401,10 +22311,7 @@ fn toast_ttl(message: &str) -> Duration {
 /// returned when nothing landed at all.
 fn add_summary(restored: usize, queued: usize) -> String {
     let clause = |count: usize, verb: &str| {
-        format!(
-            "{count} item{} {verb}",
-            if count == 1 { "" } else { "s" }
-        )
+        format!("{count} item{} {verb}", if count == 1 { "" } else { "s" })
     };
     match (restored, queued) {
         (0, 0) => String::new(),
@@ -22601,7 +22508,9 @@ fn focus_first<Message: 'static>() -> impl iced::advanced::widget::Operation<Mes
             &mut self,
             _id: Option<&iced::advanced::widget::Id>,
             _bounds: Rectangle,
-            operate_on_children: &mut dyn FnMut(&mut dyn iced::advanced::widget::Operation<Message>),
+            operate_on_children: &mut dyn FnMut(
+                &mut dyn iced::advanced::widget::Operation<Message>,
+            ),
         ) {
             operate_on_children(self);
         }
@@ -22695,12 +22604,10 @@ fn empty_line_element(
     let scheme = *scheme;
     let content = container(
         row![
-            text("Empty line")
-                .size(size)
-                .color(Color {
-                    a: if hovered { 0.9 } else { 0.7 },
-                    ..scheme.muted
-                }),
+            text("Empty line").size(size).color(Color {
+                a: if hovered { 0.9 } else { 0.7 },
+                ..scheme.muted
+            }),
             horizontal_space(),
         ]
         .spacing(theme::SPACE_SM)
@@ -22709,18 +22616,9 @@ fn empty_line_element(
     .width(Length::Fill)
     .padding([3, 6])
     .style(move |_theme| container::Style {
-        background: Some(
-            Color {
-                a: 0.16,
-                ..accent
-            }
-            .into(),
-        ),
+        background: Some(Color { a: 0.16, ..accent }.into()),
         border: iced::border::Border {
-            color: Color {
-                a: 0.45,
-                ..accent
-            },
+            color: Color { a: 0.45, ..accent },
             width: 1.0,
             radius: 6.0.into(),
         },
@@ -22772,7 +22670,9 @@ fn vocabulary_field<'a>(
         .on_action(on_action)
         .placeholder(placeholder)
         .size(theme::TEXT_MD)
-        .line_height(iced::advanced::text::LineHeight::Relative(LINE_HEIGHT_FACTOR))
+        .line_height(iced::advanced::text::LineHeight::Relative(
+            LINE_HEIGHT_FACTOR,
+        ))
         .wrapping(iced::widget::text::Wrapping::Word)
         .padding(6)
         .height(Length::Fixed(96.0))
@@ -22829,7 +22729,9 @@ fn inline_line_edit_row<'a>(
         .on_action(|action| Message::LineEditAction(0, action))
         .placeholder("Empty line")
         .size(size)
-        .line_height(iced::advanced::text::LineHeight::Relative(LINE_HEIGHT_FACTOR))
+        .line_height(iced::advanced::text::LineHeight::Relative(
+            LINE_HEIGHT_FACTOR,
+        ))
         .wrapping(iced::widget::text::Wrapping::Word)
         .padding(0)
         .style(line_editor_style(scheme));
@@ -22896,11 +22798,10 @@ fn inline_bubble_edit<'a>(
             );
         }
         if !stamp.is_empty() {
-            meta = meta.push(
-                text(stamp.to_string())
-                    .size(size * 0.72)
-                    .color(Color { a: 0.70, ..scheme.ink }),
-            );
+            meta = meta.push(text(stamp.to_string()).size(size * 0.72).color(Color {
+                a: 0.70,
+                ..scheme.ink
+            }));
         }
         body = body.push(meta);
     }
@@ -22909,7 +22810,9 @@ fn inline_bubble_edit<'a>(
             .on_action(|action| Message::LineEditAction(0, action))
             .placeholder("Empty line")
             .size(size)
-            .line_height(iced::advanced::text::LineHeight::Relative(LINE_HEIGHT_FACTOR))
+            .line_height(iced::advanced::text::LineHeight::Relative(
+                LINE_HEIGHT_FACTOR,
+            ))
             .wrapping(iced::widget::text::Wrapping::Word)
             .width(wrap)
             .padding(0)
@@ -23366,12 +23269,8 @@ const SWAP_ICON_SIZE: f32 = 20.0;
 /// Width a bubble gives up for the speaker-swap button it may show on hover:
 /// the glyph, the button's horizontal padding, and the row's gap. Reserved in
 /// both states so the bubble never rewraps when the button appears.
-const SWAP_RESERVED_WIDTH: f32 = SWAP_ICON_SIZE + 2.0 * theme::CONTROL_PADDING[1] as f32 + theme::SPACE_SM;
-
-
-
-
-
+const SWAP_RESERVED_WIDTH: f32 =
+    SWAP_ICON_SIZE + 2.0 * theme::CONTROL_PADDING[1] as f32 + theme::SPACE_SM;
 
 /// The transcript card's menu layer: `body` hangs `offset` from the card's left
 /// edge and `VIEW_MENU_TOP` from its top.
@@ -23397,8 +23296,6 @@ fn right_aligned<'a>(content: impl Into<Element<'a, Message>>) -> Element<'a, Me
         .align_x(iced::Alignment::End)
         .into()
 }
-
-
 
 /// A hairline between two menu groups.
 
@@ -23607,7 +23504,6 @@ fn row_menu_item(row: RowMenuEntry, scheme: Scheme) -> Element<'static, Message>
     }
 }
 
-
 /// One row of a header menu: a leading check slot that keeps every label on the
 /// same left edge, the label, then the key that toggles it at the trailing
 /// edge. Disabled rows stay in place so the menu's height does not change with
@@ -23643,7 +23539,6 @@ fn muted_controls_overlay(scheme: Scheme) -> Element<'static, Message> {
     .on_middle_press(Message::Noop)
     .into()
 }
-
 
 /// Byte ranges in `raw` matching `query`, honouring case and word options.
 fn search_match_ranges(
@@ -23880,11 +23775,7 @@ mod tests {
             // elsewhere, so set both to keep tests hermetic on every platform.
             std::env::set_var("XDG_CONFIG_HOME", &dir);
             std::env::set_var("APPDATA", &dir);
-            Self {
-                dir,
-                xdg,
-                appdata,
-            }
+            Self { dir, xdg, appdata }
         }
     }
 
@@ -23919,7 +23810,10 @@ mod tests {
     /// Open the inline editor on `index` through the real message path.
     fn open_line_edit(app: &mut App, index: usize) {
         let _ = app.update(Message::EditLine(index));
-        assert!(app.line_edit.is_some(), "the editor did not open on {index}");
+        assert!(
+            app.line_edit.is_some(),
+            "the editor did not open on {index}"
+        );
     }
 
     /// The current row of the open line editor, mutably.
@@ -23975,7 +23869,7 @@ mod tests {
             finished_at,
             duration,
             speakers: None,
-        ..Default::default()
+            ..Default::default()
         })
     }
 
@@ -23989,7 +23883,13 @@ mod tests {
         std::fs::write(&transcript, transcript_text).unwrap();
 
         let mut app = pro_app();
-        push_recent(&mut app, Some(audio), transcript.clone(), Some(12.0), vec![0.2; 16]);
+        push_recent(
+            &mut app,
+            Some(audio),
+            transcript.clone(),
+            Some(12.0),
+            vec![0.2; 16],
+        );
         open_test_item(&mut app, 0);
         (app, transcript, media)
     }
@@ -24051,7 +23951,7 @@ mod tests {
             finished_at: 10,
             duration: Some(1.0),
             speakers: Some(1),
-        ..Default::default()
+            ..Default::default()
         });
         app.upsert_recent(RecentEntry {
             audio: Some(audio_b),
@@ -24059,7 +23959,7 @@ mod tests {
             finished_at: 20,
             duration: Some(2.0),
             speakers: None,
-        ..Default::default()
+            ..Default::default()
         });
         // The same audio again replaces its entry and moves to the front.
         app.upsert_recent(RecentEntry {
@@ -24068,7 +23968,7 @@ mod tests {
             finished_at: 30,
             duration: Some(3.0),
             speakers: Some(2),
-        ..Default::default()
+            ..Default::default()
         });
 
         assert_eq!(app.recent.len(), 2);
@@ -24133,7 +24033,10 @@ mod tests {
 
         let (_, _, recent, _) = App::load_queue_and_batch();
         assert_eq!(recent.len(), 2);
-        assert_eq!(recent[0].audio.as_deref(), Some(Path::new("/media/new.mp3")));
+        assert_eq!(
+            recent[0].audio.as_deref(),
+            Some(Path::new("/media/new.mp3"))
+        );
         assert!(!recent[0].favorite);
         assert!(recent[1].favorite);
 
@@ -24291,11 +24194,14 @@ mod tests {
             finished_at: 5,
             duration: Some(8.0),
             speakers: Some(2),
-        ..Default::default()
+            ..Default::default()
         });
 
         let _ = app.update(Message::OpenRecent(0));
-        let view = app.selected_view.as_ref().expect("history entry did not open");
+        let view = app
+            .selected_view
+            .as_ref()
+            .expect("history entry did not open");
         assert!(view.finished);
         assert_eq!(app.selected, None);
         assert_eq!(view.source, transcript);
@@ -24346,7 +24252,7 @@ mod tests {
                 finished_at: 20,
                 duration: Some(1.0),
                 speakers: Some(1),
-            ..Default::default()
+                ..Default::default()
             },
             RecentEntry {
                 audio: Some(audio_b),
@@ -24354,7 +24260,7 @@ mod tests {
                 finished_at: 10,
                 duration: Some(1.0),
                 speakers: Some(1),
-            ..Default::default()
+                ..Default::default()
             },
         ];
 
@@ -24386,7 +24292,11 @@ mod tests {
 
     /// Seed two finished entries in the given list order, with both starred or
     /// recorded as the caller asks. Every row points at a real file.
-    fn two_recent_items(tag: &str, star: bool, recording: bool) -> (App, PathBuf, PathBuf, PathBuf) {
+    fn two_recent_items(
+        tag: &str,
+        star: bool,
+        recording: bool,
+    ) -> (App, PathBuf, PathBuf, PathBuf) {
         let media = temp_dir(tag);
         let mut transcripts = Vec::new();
         let mut entries = Vec::new();
@@ -24408,12 +24318,7 @@ mod tests {
         }
         let mut app = pro_app();
         app.recent = entries;
-        (
-            app,
-            media,
-            transcripts[0].clone(),
-            transcripts[1].clone(),
-        )
+        (app, media, transcripts[0].clone(), transcripts[1].clone())
     }
 
     #[test]
@@ -24432,7 +24337,10 @@ mod tests {
         );
 
         let _ = app.update(Message::RemoveRecent(0));
-        assert!(app.selected_view.is_none(), "the favorite's transcript stayed");
+        assert!(
+            app.selected_view.is_none(),
+            "the favorite's transcript stayed"
+        );
         assert_eq!(app.selected_recent, None);
         assert_eq!(app.playhead, 0.0);
         assert_eq!(app.recent.len(), 1);
@@ -24456,7 +24364,10 @@ mod tests {
         );
 
         let _ = app.update(Message::RemoveRecent(0));
-        assert!(app.selected_view.is_none(), "the recording's transcript stayed");
+        assert!(
+            app.selected_view.is_none(),
+            "the recording's transcript stayed"
+        );
         assert_eq!(app.selected_recent, None);
         assert_eq!(app.playhead, 0.0);
         assert_eq!(app.recent.len(), 1);
@@ -24764,7 +24675,7 @@ mod tests {
             finished_at: 5,
             duration: Some(1.0),
             speakers: Some(1),
-        ..Default::default()
+            ..Default::default()
         });
         app.recent_hover = Some(0);
 
@@ -24843,7 +24754,6 @@ mod tests {
         app.selected = Some(2);
         let _ = app.update(Message::SelectTab(PaneTab::Queue));
         assert_eq!(app.selected, Some(1));
-
     }
 
     #[test]
@@ -24874,7 +24784,11 @@ mod tests {
         app.pane_tab = PaneTab::History;
         app.selected_recent = Some(2);
         let _ = app.update(Message::SelectTab(PaneTab::Favorites));
-        assert_eq!(app.selected_recent, Some(1), "first favorite when unfocused");
+        assert_eq!(
+            app.selected_recent,
+            Some(1),
+            "first favorite when unfocused"
+        );
 
         // Choosing another favorite is remembered when History is entered...
         app.selected_recent = Some(2);
@@ -24886,7 +24800,11 @@ mod tests {
         assert_eq!(app.selected_recent, Some(2), "Favorites remembers its row");
 
         let _ = app.update(Message::SelectTab(PaneTab::Recordings));
-        assert_eq!(app.selected_recent, Some(2), "Recordings falls back to its first");
+        assert_eq!(
+            app.selected_recent,
+            Some(2),
+            "Recordings falls back to its first"
+        );
     }
 
     #[test]
@@ -24982,7 +24900,7 @@ mod tests {
             finished_at: 5,
             duration: Some(8.0),
             speakers: Some(1),
-        ..Default::default()
+            ..Default::default()
         });
         app.pane_tab = PaneTab::Queue;
 
@@ -25041,10 +24959,7 @@ mod tests {
 
         // Nothing in flight, but a transcript is still on screen.
         app.transcript = "hello\n".to_string();
-        assert_eq!(
-            app.queue_empty_copy().0,
-            "Add new files here to transcribe"
-        );
+        assert_eq!(app.queue_empty_copy().0, "Add new files here to transcribe");
         assert!(!app.queue_empty_copy().1.contains("History"));
 
         // With history the copy points at the other tab.
@@ -25054,7 +24969,7 @@ mod tests {
             finished_at: 5,
             duration: None,
             speakers: None,
-        ..Default::default()
+            ..Default::default()
         });
         let (title, line) = app.queue_empty_copy();
         assert_eq!(title, "Add new files here to transcribe");
@@ -25098,12 +25013,9 @@ mod tests {
             finished_at: 5,
             duration: None,
             speakers: None,
-        ..Default::default()
+            ..Default::default()
         };
-        assert_eq!(
-            recent_reveal_dir(&entry),
-            Some(PathBuf::from("/out"))
-        );
+        assert_eq!(recent_reveal_dir(&entry), Some(PathBuf::from("/out")));
         let audio_only = RecentEntry {
             transcript: None,
             ..entry.clone()
@@ -25131,7 +25043,7 @@ mod tests {
             finished_at: 5,
             duration: None,
             speakers: None,
-        ..Default::default()
+            ..Default::default()
         });
         // Neither the row with no paths nor an out-of-range index may reach
         // the file manager.
@@ -25158,7 +25070,7 @@ mod tests {
                 finished_at: unix_secs(),
                 duration: Some(8.0),
                 speakers: Some(2),
-            ..Default::default()
+                ..Default::default()
             },
             // Transcript gone: danger meta, Remove only.
             RecentEntry {
@@ -25167,7 +25079,7 @@ mod tests {
                 finished_at: 1,
                 duration: None,
                 speakers: None,
-            ..Default::default()
+                ..Default::default()
             },
             // No audio left: opens read-only.
             RecentEntry {
@@ -25176,7 +25088,7 @@ mod tests {
                 finished_at: 1,
                 duration: None,
                 speakers: None,
-            ..Default::default()
+                ..Default::default()
             },
         ];
         app.pane_tab = PaneTab::History;
@@ -25206,7 +25118,7 @@ mod tests {
             finished_at: 5,
             duration: Some(1.0),
             speakers: Some(1),
-        ..Default::default()
+            ..Default::default()
         });
         // The merge left the cache aligned and probed once.
         assert_eq!(app.recent_presence, vec![true]);
@@ -25232,7 +25144,7 @@ mod tests {
             finished_at: 6,
             duration: None,
             speakers: None,
-        ..Default::default()
+            ..Default::default()
         });
         assert!(app.recent_transcript_present(app.recent.len() - 1));
 
@@ -25250,7 +25162,7 @@ mod tests {
             finished_at: 5,
             duration: None,
             speakers: Some(1),
-        ..Default::default()
+            ..Default::default()
         });
         app.refresh_recent_presence();
         app.recent_hover = Some(0);
@@ -25281,7 +25193,7 @@ mod tests {
             finished_at: 5,
             duration: Some(8.0),
             speakers: Some(2),
-        ..Default::default()
+            ..Default::default()
         });
         let _ = app.update(Message::OpenRecent(0));
         let turns_before = app.selected_view.as_ref().unwrap().turns.len();
@@ -25326,7 +25238,7 @@ mod tests {
             finished_at: 5,
             duration: None,
             speakers: None,
-        ..Default::default()
+            ..Default::default()
         });
         let _ = app.update(Message::OpenRecent(0));
 
@@ -25376,7 +25288,7 @@ mod tests {
             finished_at: 5,
             duration: Some(8.0),
             speakers: Some(1),
-        ..Default::default()
+            ..Default::default()
         });
         let _ = app.update(Message::OpenRecent(0));
         assert!(app.selected_view.is_some());
@@ -25444,7 +25356,7 @@ mod tests {
             finished_at: 42,
             duration: Some(1.5),
             speakers: Some(2),
-        ..Default::default()
+            ..Default::default()
         }];
         app.save_queue();
 
@@ -25594,7 +25506,10 @@ mod tests {
         assert_eq!(recent.len(), 1);
         assert_eq!(recent[0].transcript.as_deref(), Some(current.as_path()));
         assert_eq!(recent[0].preset.as_deref(), Some("accuracy"));
-        assert_eq!(recent[0].model.as_deref(), Some("ggml-large-v3-turbo-q5_0.bin"));
+        assert_eq!(
+            recent[0].model.as_deref(),
+            Some("ggml-large-v3-turbo-q5_0.bin")
+        );
         assert_eq!(recent[0].speakers, Some(2));
 
         let _ = std::fs::remove_dir_all(&dir);
@@ -25647,7 +25562,10 @@ mod tests {
         let _ = app.update(Message::OpenVersions(PaneTab::History, 0));
         let dialog = app.versions_open.as_ref().expect("version panel");
         assert_eq!(dialog.versions.len(), 2);
-        assert!(dialog.versions[0].current, "the current version is pinned first");
+        assert!(
+            dialog.versions[0].current,
+            "the current version is pinned first"
+        );
 
         let _ = app.update(Message::PreviewVersion("v2".to_string()));
         assert!(app.versions_open.is_none());
@@ -25655,7 +25573,9 @@ mod tests {
         assert_eq!(view.source, older);
         assert!(view.output.is_none(), "an older version must be read-only");
         assert_eq!(
-            app.version_preview.as_ref().map(|preview| preview.version_id.as_str()),
+            app.version_preview
+                .as_ref()
+                .map(|preview| preview.version_id.as_str()),
             Some("v2")
         );
 
@@ -25664,7 +25584,10 @@ mod tests {
         assert_eq!(app.recent[0].transcript.as_deref(), Some(older.as_path()));
         let reread = myware_scribe_core::versions::read(&manifest_path).unwrap();
         assert_eq!(reread.current.as_deref(), Some("v2"));
-        assert_eq!(std::fs::read_to_string(&current).unwrap(), "[00:00] A: one\n");
+        assert_eq!(
+            std::fs::read_to_string(&current).unwrap(),
+            "[00:00] A: one\n"
+        );
         assert_eq!(std::fs::read_to_string(&older).unwrap(), "[00:00] A: two\n");
 
         let _ = std::fs::remove_dir_all(&dir);
@@ -25815,7 +25738,10 @@ mod tests {
         assert!(older.is_file());
         let _ = app.update(Message::RemoveVersion("v2".to_string()));
 
-        assert!(!older.is_file(), "the removed version's transcript survived");
+        assert!(
+            !older.is_file(),
+            "the removed version's transcript survived"
+        );
         let manifest = myware_scribe_core::versions::read(&manifest_path).unwrap();
         assert_eq!(manifest.versions.len(), 1);
         assert_eq!(manifest.current.as_deref(), Some("v1"));
@@ -25852,7 +25778,10 @@ mod tests {
         let _ = app.update(Message::ImportVersions);
 
         assert_eq!(app.recent.len(), 1);
-        assert_eq!(app.recent[0].transcript.as_deref(), Some(transcript.as_path()));
+        assert_eq!(
+            app.recent[0].transcript.as_deref(),
+            Some(transcript.as_path())
+        );
         assert_eq!(app.recent[0].preset.as_deref(), Some("accuracy"));
         assert_eq!(app.pane_tab, PaneTab::History);
         let _ = std::fs::remove_dir_all(&dir);
@@ -25871,7 +25800,10 @@ mod tests {
         });
 
         let _ = app.update(Message::OpenLabels(PaneTab::History, 0));
-        assert!(app.labels_open.is_none(), "free must not open the label picker");
+        assert!(
+            app.labels_open.is_none(),
+            "free must not open the label picker"
+        );
         assert!(app.paywall_open, "free should be sent to the paywall");
         assert!(app.label_chips(&app.recent[0], &app.scheme()).is_none());
     }
@@ -26138,7 +26070,9 @@ mod tests {
         let mut app = pro_app();
         push_recent(&mut app, Some(audio), transcript, Some(10.0), vec![0.2; 16]);
         open_test_item(&mut app, 0);
-        assert!(is_low_confidence(&app.selected_view.as_ref().unwrap().lines[0]));
+        assert!(is_low_confidence(
+            &app.selected_view.as_ref().unwrap().lines[0]
+        ));
 
         let _ = app.update(Message::EditLine(0));
         current_row_mut(&mut app).content = text_editor::Content::with_text("hello there, edited");
@@ -26183,7 +26117,9 @@ mod tests {
         let mut app = pro_app();
         push_recent(&mut app, Some(audio), transcript, Some(10.0), vec![0.2; 16]);
         open_test_item(&mut app, 0);
-        assert!(is_low_confidence(&app.selected_view.as_ref().unwrap().lines[0]));
+        assert!(is_low_confidence(
+            &app.selected_view.as_ref().unwrap().lines[0]
+        ));
 
         let _ = app.flip_line_speaker(0);
 
@@ -26224,7 +26160,13 @@ mod tests {
         .unwrap();
 
         let mut app = pro_app();
-        push_recent(&mut app, Some(audio), transcript.clone(), Some(10.0), vec![0.2; 16]);
+        push_recent(
+            &mut app,
+            Some(audio),
+            transcript.clone(),
+            Some(10.0),
+            vec![0.2; 16],
+        );
         open_test_item(&mut app, 0);
 
         let _ = app.update(Message::EditLine(0));
@@ -26394,7 +26336,10 @@ mod tests {
 
         let scheme = app.scheme();
         let order = app.speaker_order();
-        assert_eq!(order, vec!["SPEAKER 1".to_string(), "SPEAKER 2".to_string()]);
+        assert_eq!(
+            order,
+            vec!["SPEAKER 1".to_string(), "SPEAKER 2".to_string()]
+        );
 
         // Editing line 0 tints the editor with the first palette slot; editing
         // line 1 tints it with the second. Same tokens as the transcript.
@@ -26429,7 +26374,13 @@ mod tests {
         std::fs::write(&transcript, original).unwrap();
 
         let mut app = pro_app();
-        push_recent(&mut app, Some(audio), transcript.clone(), Some(10.0), vec![0.2; 16]);
+        push_recent(
+            &mut app,
+            Some(audio),
+            transcript.clone(),
+            Some(10.0),
+            vec![0.2; 16],
+        );
         open_test_item(&mut app, 0);
 
         open_line_edit(&mut app, 0);
@@ -26481,7 +26432,13 @@ mod tests {
         std::fs::write(&transcript, original).unwrap();
 
         let mut app = pro_app();
-        push_recent(&mut app, Some(audio), transcript.clone(), Some(12.0), vec![0.2; 16]);
+        push_recent(
+            &mut app,
+            Some(audio),
+            transcript.clone(),
+            Some(12.0),
+            vec![0.2; 16],
+        );
         open_test_item(&mut app, 0);
 
         let _ = app.update(Message::EditLine(1));
@@ -26524,7 +26481,13 @@ mod tests {
         std::fs::write(&transcript, original).unwrap();
 
         let mut app = pro_app();
-        push_recent(&mut app, Some(audio), transcript.clone(), Some(12.0), vec![0.2; 16]);
+        push_recent(
+            &mut app,
+            Some(audio),
+            transcript.clone(),
+            Some(12.0),
+            vec![0.2; 16],
+        );
         open_test_item(&mut app, 0);
 
         let _ = app.update(Message::EditLine(1));
@@ -26566,7 +26529,10 @@ mod tests {
 
         // A blank line would have no row of its own: the field stays open and
         // nothing is written.
-        assert!(app.line_edit.is_some(), "the editor closed on an empty line");
+        assert!(
+            app.line_edit.is_some(),
+            "the editor closed on an empty line"
+        );
         assert_eq!(std::fs::read_to_string(&transcript).unwrap(), original);
         assert_eq!(line_text(&app.edit_lines()[0]), "one");
         // The panel and the field lay out with nothing in them.
@@ -26609,8 +26575,7 @@ mod tests {
     fn joining_leaves_the_caret_where_the_two_lines_met() {
         let _guard = env_lock();
         let _config = ConfigEnv::new("join-caret-config");
-        let original =
-            "[00:00] SPEAKER 1: one\n[00:05] SPEAKER 1: two\n[00:09] SPEAKER 1: three\n";
+        let original = "[00:00] SPEAKER 1: one\n[00:05] SPEAKER 1: two\n[00:09] SPEAKER 1: three\n";
         let (mut app, _transcript, media) = line_edit_fixture("join-caret", original);
 
         // Upward: the editor lands on the surviving line, at the join.
@@ -26758,10 +26723,7 @@ mod tests {
                 ratio >= 1.5,
                 "{ratio:.2}:1 is too quiet to read as a row under the pointer"
             );
-            assert!(
-                ratio <= 2.2,
-                "{ratio:.2}:1 is a filled button, not a wash"
-            );
+            assert!(ratio <= 2.2, "{ratio:.2}:1 is a filled button, not a wash");
         }
     }
 
@@ -26904,7 +26866,12 @@ mod tests {
         let _config = ConfigEnv::new("save-as-formats");
         let original = "[00:00] SPEAKER 1: one\n[00:05] SPEAKER 2: two\n";
         let (mut app, transcript, media) = line_edit_fixture("save-as-formats", original);
-        let stem = transcript.file_stem().unwrap().to_str().unwrap().to_string();
+        let stem = transcript
+            .file_stem()
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .to_string();
 
         // The row opens the same format list the context menu shows.
         let _ = app.update(Message::OpenExportMenu);
@@ -26937,11 +26904,7 @@ mod tests {
         let chosen = media.join("chosen.txt");
         let _ = app.update(Message::ExportPicked(Some(chosen.clone())));
         assert!(app.pending_export.is_none());
-        assert!(
-            chosen.is_file(),
-            "export missing: {}",
-            chosen.display()
-        );
+        assert!(chosen.is_file(), "export missing: {}", chosen.display());
         assert!(!suggested.is_file(), "the suggested name is only a default");
 
         // A dismissed dialog writes nothing.
@@ -26959,11 +26922,7 @@ mod tests {
         let _config = ConfigEnv::new("all-menus-config");
         let original = "[00:00] SPEAKER 1: one\n[00:05] SPEAKER 2: two\n";
         let (mut app, _transcript, media) = line_edit_fixture("all-menus", original);
-        for menu in [
-            HeaderMenu::Publish,
-            HeaderMenu::View,
-            HeaderMenu::Help,
-        ] {
+        for menu in [HeaderMenu::Publish, HeaderMenu::View, HeaderMenu::Help] {
             app.header_menu = Some(menu);
             let _ = app.view();
         }
@@ -27020,10 +26979,12 @@ mod tests {
         // outer padding; the menu drops one small gap below it. Its right edge
         // is `OUTER_PADDING` in, which is the row's own right edge — the Help
         // button ends that row.
-        assert_eq!(HELP_MENU_TOP, OUTER_PADDING + HEADER_LOGO_SIZE + theme::SPACE_SM);
+        assert_eq!(
+            HELP_MENU_TOP,
+            OUTER_PADDING + HEADER_LOGO_SIZE + theme::SPACE_SM
+        );
         assert_eq!(HELP_MENU_TOP, 85.0);
     }
-
 
     #[test]
     fn the_line_editor_keys_are_wired_to_their_actions() {
@@ -27038,7 +26999,10 @@ mod tests {
             Some(Message::MergeNextLine)
         ));
         assert!(matches!(
-            App::key_press(Key::Character("K".into()), Modifiers::COMMAND | Modifiers::SHIFT),
+            App::key_press(
+                Key::Character("K".into()),
+                Modifiers::COMMAND | Modifiers::SHIFT
+            ),
             Some(Message::SplitLineAtCursor)
         ));
         assert!(matches!(
@@ -27051,7 +27015,10 @@ mod tests {
         ));
         // Zoom keeps working with the shift key held, as it produces "+".
         assert!(matches!(
-            App::key_press(Key::Character("+".into()), Modifiers::COMMAND | Modifiers::SHIFT),
+            App::key_press(
+                Key::Character("+".into()),
+                Modifiers::COMMAND | Modifiers::SHIFT
+            ),
             Some(Message::ZoomIn)
         ));
         // Ctrl+S saves, and the bare key stays the SMS toggle: the single-key
@@ -27119,12 +27086,16 @@ mod tests {
         app.search_query = "one".to_string();
         let typed = {
             let row = app.search_element(&scheme);
-            iced::advanced::widget::Tree::new(row.as_widget()).children.len()
+            iced::advanced::widget::Tree::new(row.as_widget())
+                .children
+                .len()
         };
         app.search_query.clear();
         let cleared = {
             let row = app.search_element(&scheme);
-            iced::advanced::widget::Tree::new(row.as_widget()).children.len()
+            iced::advanced::widget::Tree::new(row.as_widget())
+                .children
+                .len()
         };
 
         assert_eq!(typed, cleared, "the Find row changed shape with the query");
@@ -27148,7 +27119,13 @@ mod tests {
         .unwrap();
 
         let mut app = pro_app();
-        push_recent(&mut app, Some(audio), transcript.clone(), Some(12.0), vec![0.2; 16]);
+        push_recent(
+            &mut app,
+            Some(audio),
+            transcript.clone(),
+            Some(12.0),
+            vec![0.2; 16],
+        );
         open_test_item(&mut app, 0);
 
         let _ = app.update(Message::EditLine(1));
@@ -27492,13 +27469,7 @@ mod tests {
         .unwrap();
 
         let mut app = pro_app();
-        push_recent(
-            &mut app,
-            Some(audio),
-            transcript,
-            Some(2.0),
-            Vec::new(),
-        );
+        push_recent(&mut app, Some(audio), transcript, Some(2.0), Vec::new());
 
         open_test_item(&mut app, 0);
         assert!(app.shown_transcript().contains("[00:01] SPEAKER 1: hello"));
@@ -27543,9 +27514,14 @@ mod tests {
                 speakers: 2,
                 ..Default::default()
             };
-            stats
-                .speaker_stats
-                .insert("A".to_string(), backend::SpeakerStat { seconds: audio as f32, segments: 3, words });
+            stats.speaker_stats.insert(
+                "A".to_string(),
+                backend::SpeakerStat {
+                    seconds: audio as f32,
+                    segments: 3,
+                    words,
+                },
+            );
             (name.to_string(), stats)
         };
 
@@ -27776,7 +27752,13 @@ mod tests {
         .unwrap();
 
         let mut app = pro_app();
-        push_recent(&mut app, Some(audio), transcript.clone(), Some(10.0), vec![0.2; 16]);
+        push_recent(
+            &mut app,
+            Some(audio),
+            transcript.clone(),
+            Some(10.0),
+            vec![0.2; 16],
+        );
         open_test_item(&mut app, 0);
 
         let _ = app.update(Message::FlipLineSpeaker(1));
@@ -27959,9 +27941,7 @@ mod tests {
                 let _ = app.update(Message::EditLine(1));
                 app.delete_confirm = true;
             }
-            Modal::Calibration => {
-                app.calibration = Some(Calibration::new(Preset::Accuracy, false))
-            }
+            Modal::Calibration => app.calibration = Some(Calibration::new(Preset::Accuracy, false)),
             Modal::Paywall => app.paywall_open = true,
             Modal::Settings => app.settings_open = true,
             Modal::Help => app.help_open = Some(HelpKind::About),
@@ -27982,10 +27962,8 @@ mod tests {
                 app.info_open = app.capture_file_info(PaneTab::History, index);
             }
             Modal::Versions => {
-                let dir = std::env::temp_dir().join(format!(
-                    "myware-modal-versions-{}",
-                    std::process::id()
-                ));
+                let dir = std::env::temp_dir()
+                    .join(format!("myware-modal-versions-{}", std::process::id()));
                 let _ = std::fs::create_dir_all(&dir);
                 let audio = dir.join("talk.mp3");
                 std::fs::write(&audio, b"audio").unwrap();
@@ -28165,7 +28143,11 @@ mod tests {
         let _ = app.update(Message::RenameRecentSave);
         assert_eq!(app.shown_item_title(), "Board meeting");
         assert_eq!(
-            app.recent[0].audio.as_deref().and_then(|path| path.file_name()).and_then(|name| name.to_str()),
+            app.recent[0]
+                .audio
+                .as_deref()
+                .and_then(|path| path.file_name())
+                .and_then(|name| name.to_str()),
             Some("talk.mp3"),
             "the file keeps its own name"
         );
@@ -28230,10 +28212,7 @@ mod tests {
             "SPEAKER 11"
         );
         // Nothing is numbered: one past the count.
-        assert_eq!(
-            next_speaker_name(&names(&["Alice", "Bob"])),
-            "SPEAKER 3"
-        );
+        assert_eq!(next_speaker_name(&names(&["Alice", "Bob"])), "SPEAKER 3");
         assert_eq!(next_speaker_name(&[]), "SPEAKER 1");
     }
 
@@ -28301,9 +28280,9 @@ mod tests {
     fn a_speaker_added_in_the_editor_is_reachable_from_another_line() {
         let _guard = env_lock();
         let _config = ConfigEnv::new("strip-new-speaker-other-line");
-        let original =
-            "[00:00] SPEAKER 1: one\n[00:05] SPEAKER 2: two\n[00:09] SPEAKER 1: three\n";
-        let (mut app, transcript, media) = line_edit_fixture("strip-new-speaker-other-line", original);
+        let original = "[00:00] SPEAKER 1: one\n[00:05] SPEAKER 2: two\n[00:09] SPEAKER 1: three\n";
+        let (mut app, transcript, media) =
+            line_edit_fixture("strip-new-speaker-other-line", original);
 
         // Give the middle line a voice diarization missed and save it.
         open_line_edit(&mut app, 1);
@@ -28324,7 +28303,8 @@ mod tests {
         );
         let _ = app.update(Message::FlipLineSpeaker(0));
         assert_eq!(
-            app.shown_lines()[0].speaker, "SPEAKER 3",
+            app.shown_lines()[0].speaker,
+            "SPEAKER 3",
             "the new speaker must be reachable from another line"
         );
 
@@ -28336,7 +28316,8 @@ mod tests {
         let _guard = env_lock();
         let _config = ConfigEnv::new("strip-new-speaker-registry");
         let original = "[00:00] SPEAKER 1: one\n[00:05] SPEAKER 2: two\n";
-        let (mut app, _transcript, media) = line_edit_fixture("strip-new-speaker-registry", original);
+        let (mut app, _transcript, media) =
+            line_edit_fixture("strip-new-speaker-registry", original);
 
         // Add a third voice, then cycle the chip back to the first before
         // saving. No line ever speaks as SPEAKER 3, so the saved transcript has
@@ -28508,7 +28489,10 @@ mod tests {
         let _ = app.update(Message::ViewShortcutChecked(ViewShortcut::Timestamps, true));
         assert_eq!(app.show_timestamps, timestamps);
 
-        let _ = app.update(Message::ViewShortcutChecked(ViewShortcut::Timestamps, false));
+        let _ = app.update(Message::ViewShortcutChecked(
+            ViewShortcut::Timestamps,
+            false,
+        ));
         assert_ne!(app.show_timestamps, timestamps);
 
         let sms = app.sms_mode;
@@ -28521,7 +28505,10 @@ mod tests {
 
         // No confidence sidecar here, so the key and the menu row both stay inert.
         let confidence = app.confidence_view;
-        let _ = app.update(Message::ViewShortcutChecked(ViewShortcut::Confidence, false));
+        let _ = app.update(Message::ViewShortcutChecked(
+            ViewShortcut::Confidence,
+            false,
+        ));
         assert_eq!(app.confidence_view, confidence);
 
         let _ = std::fs::remove_dir_all(&media);
@@ -28630,7 +28617,11 @@ mod tests {
         let audio = media.join("talk.mp3");
         std::fs::write(&audio, b"audio").unwrap();
         let transcript = media.join("talk.txt");
-        std::fs::write(&transcript, "[00:00] SPEAKER 1: one\n[00:05] SPEAKER 2: two\n").unwrap();
+        std::fs::write(
+            &transcript,
+            "[00:00] SPEAKER 1: one\n[00:05] SPEAKER 2: two\n",
+        )
+        .unwrap();
         std::fs::write(
             media.join("talk.json"),
             r#"{
@@ -28822,7 +28813,11 @@ mod tests {
             item.duration = Some(seconds);
             item
         };
-        app.queue = vec![item("a.mp3", 10.0), item("b.mp3", 10.0), item("c.mp3", 10.0)];
+        app.queue = vec![
+            item("a.mp3", 10.0),
+            item("b.mp3", 10.0),
+            item("c.mp3", 10.0),
+        ];
         app.queue[0].status = ItemStatus::Running;
         app.current = Some(0);
         app.current_index = Some(0);
@@ -29028,10 +29023,7 @@ mod tests {
 
         assert!(app.record.is_none());
         assert_eq!(app.recent[0].state, ItemState::Failed);
-        assert_eq!(
-            app.recent[0].message.as_deref(),
-            Some("backend exploded")
-        );
+        assert_eq!(app.recent[0].message.as_deref(), Some("backend exploded"));
         assert!(app.recent[0].transcript.is_none());
         assert!(matches!(&app.status, Status::Error(message) if message == "backend exploded"));
         assert!(!app.batch, "a recording failure must not fail queue rows");
@@ -29108,7 +29100,10 @@ mod tests {
         let _ = app.update(Message::RemoveRecent(0));
 
         assert!(app.record.is_none());
-        assert!(app.recent.is_empty(), "a removed recording must not stay as Failed");
+        assert!(
+            app.recent.is_empty(),
+            "a removed recording must not stay as Failed"
+        );
         assert!(matches!(app.status, Status::Idle));
 
         let _ = std::fs::remove_dir_all(&dir);
@@ -29169,7 +29164,10 @@ mod tests {
         assert_eq!(app.run_kind, RunKind::Batch);
         assert!(matches!(app.status, Status::Done));
         assert!(app.record.is_none());
-        assert!(!app.summary_open, "a recording must not present a batch summary");
+        assert!(
+            !app.summary_open,
+            "a recording must not present a batch summary"
+        );
         assert!(app.batch_summary.is_empty());
     }
 
@@ -29424,10 +29422,8 @@ mod tests {
         // `AudioStream` yields floats in -1..=1. Treating them as 16-bit
         // samples divided the signal down to around -90 dBFS: the sink ran,
         // the playhead moved, and nothing could be heard.
-        let path = std::env::temp_dir().join(format!(
-            "myware-playback-source-{}.wav",
-            std::process::id()
-        ));
+        let path =
+            std::env::temp_dir().join(format!("myware-playback-source-{}.wav", std::process::id()));
         let frames = 9_600u32; // 0.2 s, stereo, 48 kHz
         let mut wav = Vec::with_capacity(44 + frames as usize * 4);
         let data_len = frames * 4;
@@ -29444,7 +29440,8 @@ mod tests {
         wav.extend_from_slice(b"data");
         wav.extend_from_slice(&data_len.to_le_bytes());
         for index in 0..frames {
-            let value = (0.5 * f32::sin(std::f32::consts::TAU * 440.0 * index as f32 / 48_000.0)
+            let value = (0.5
+                * f32::sin(std::f32::consts::TAU * 440.0 * index as f32 / 48_000.0)
                 * i16::MAX as f32) as i16;
             wav.extend_from_slice(&value.to_le_bytes());
             wav.extend_from_slice(&value.to_le_bytes());
@@ -29489,15 +29486,7 @@ mod tests {
         assert_eq!(paused[2], ("there".to_string(), false, false));
 
         // The rendered spans keep the text and never change its colour.
-        let spans = karaoke_spans(
-            "hello there",
-            &words,
-            0.6,
-            Color::BLACK,
-            14.0,
-            true,
-        )
-        .unwrap();
+        let spans = karaoke_spans("hello there", &words, 0.6, Color::BLACK, 14.0, true).unwrap();
         let rebuilt: String = spans.iter().map(|span| span.text.as_ref()).collect();
         assert_eq!(rebuilt, "hello there");
         assert!(spans.iter().all(|span| span.color == Some(Color::BLACK)));
@@ -29637,7 +29626,10 @@ mod tests {
         let _ = app.view();
 
         let _ = app.update(Message::ExportBriefing(ExportFormat::Txt));
-        assert!(!app.briefing_export_open, "choosing a format closes the list");
+        assert!(
+            !app.briefing_export_open,
+            "choosing a format closes the list"
+        );
         let pending = app
             .pending_export
             .as_ref()
@@ -29675,7 +29667,8 @@ mod tests {
     fn generating_a_report_writes_the_chosen_sections_and_format() {
         let _guard = env_lock();
         let _config = ConfigEnv::new("report-export");
-        let original = "[00:00] SPEAKER 1: hello there\n[00:03] SPEAKER 1: again\n[00:06] SPEAKER 2: bye\n";
+        let original =
+            "[00:00] SPEAKER 1: hello there\n[00:03] SPEAKER 1: again\n[00:06] SPEAKER 2: bye\n";
         let (mut app, transcript, media) = line_edit_fixture("report-export", original);
 
         app.briefing = Some(BriefingState::Ready {
@@ -29909,7 +29902,13 @@ mod tests {
         .unwrap();
 
         let mut app = pro_app();
-        push_recent(&mut app, Some(audio), transcript.clone(), Some(6.0), Vec::new());
+        push_recent(
+            &mut app,
+            Some(audio),
+            transcript.clone(),
+            Some(6.0),
+            Vec::new(),
+        );
         open_test_item(&mut app, 0);
 
         let _ = app.update(Message::EditLine(0));
@@ -29977,7 +29976,13 @@ mod tests {
         std::fs::write(&transcript, "[00:00] SPEAKER 1: hello\n").unwrap();
 
         let mut app = pro_app();
-        push_recent(&mut app, Some(audio.clone()), transcript, Some(6.0), vec![0.1; 16]);
+        push_recent(
+            &mut app,
+            Some(audio.clone()),
+            transcript,
+            Some(6.0),
+            vec![0.1; 16],
+        );
 
         // The live file is not playable while it is being transcribed.
         app.status = Status::Running;
@@ -30462,9 +30467,10 @@ mod tests {
                 .find(|item| item.audio.as_deref() == Some(audio.as_path()))
                 .expect("a finished row must stay in the queue");
             assert!(matches!(row.status, ItemStatus::Done));
-            assert!(app.recent.iter().any(|entry| {
-                entry.audio.as_deref() == Some(audio.as_path()) && entry.unread
-            }));
+            assert!(app
+                .recent
+                .iter()
+                .any(|entry| { entry.audio.as_deref() == Some(audio.as_path()) && entry.unread }));
             assert!(app.cue_active(PaneTab::History), "History should blink");
         }
         app.events.lock().unwrap().push_back(Event::AllDone);
@@ -30473,7 +30479,10 @@ mod tests {
         // The queue keeps its rows; the batch does not empty it or move the
         // pane away from where the user was.
         assert_eq!(app.queue.len(), 2);
-        assert!(app.queue.iter().all(|item| matches!(item.status, ItemStatus::Done)));
+        assert!(app
+            .queue
+            .iter()
+            .all(|item| matches!(item.status, ItemStatus::Done)));
         assert_eq!(app.recent.len(), 2);
         assert_eq!(app.unread_history(), 2);
         assert_eq!(app.pane_tab, PaneTab::Queue);
@@ -30538,13 +30547,7 @@ mod tests {
         std::fs::write(&transcript, "[00:00] SPEAKER 1: hi\n").unwrap();
 
         let mut app = pro_app();
-        push_recent(
-            &mut app,
-            Some(audio),
-            transcript,
-            Some(2.0),
-            Vec::new(),
-        );
+        push_recent(&mut app, Some(audio), transcript, Some(2.0), Vec::new());
         app.recent[0].unread = true;
         app.save_queue();
         assert_eq!(app.unread_history(), 1);
@@ -30647,10 +30650,7 @@ mod tests {
         assert_eq!(app.queue.len(), 1, "the row stays after the batch");
         assert_eq!(app.recent.len(), 1);
         assert_eq!(app.recent[0].audio.as_deref(), Some(audio.as_path()));
-        assert_eq!(
-            app.recent[0].transcript.as_deref(),
-            Some(txt.as_path())
-        );
+        assert_eq!(app.recent[0].transcript.as_deref(), Some(txt.as_path()));
 
         let _ = std::fs::remove_dir_all(&media);
     }
@@ -30723,7 +30723,13 @@ mod tests {
         std::fs::write(&transcript, "[00:00] SPEAKER 1: hi\n").unwrap();
 
         let mut app = pro_app();
-        let index = push_recent(&mut app, Some(audio.clone()), transcript, Some(4.0), Vec::new());
+        let index = push_recent(
+            &mut app,
+            Some(audio.clone()),
+            transcript,
+            Some(4.0),
+            Vec::new(),
+        );
         let _ = app.update(Message::OpenRecent(index));
         assert_eq!(app.selected_recent, Some(index));
 
@@ -30873,7 +30879,13 @@ mod tests {
         .unwrap();
 
         let mut app = pro_app();
-        push_recent(&mut app, Some(audio), transcript.clone(), Some(10.0), vec![0.2; 16]);
+        push_recent(
+            &mut app,
+            Some(audio),
+            transcript.clone(),
+            Some(10.0),
+            vec![0.2; 16],
+        );
         open_test_item(&mut app, 0);
 
         open_line_edit(&mut app, 0);
@@ -31003,7 +31015,10 @@ mod tests {
         assert!(app.queue.is_empty(), "the pending row survived adoption");
         assert_eq!(app.recent.len(), 1);
         assert_eq!(app.recent[0].audio.as_deref(), Some(audio.as_path()));
-        assert_eq!(app.recent[0].transcript.as_deref(), Some(transcript.as_path()));
+        assert_eq!(
+            app.recent[0].transcript.as_deref(),
+            Some(transcript.as_path())
+        );
         assert_eq!(app.recent[0].duration, Some(12.0));
         // A single adopted add opens, so the text is on screen immediately.
         assert_eq!(app.selected_recent, Some(0));
@@ -31025,8 +31040,13 @@ mod tests {
         let mut app = pro_app();
         let added = app.add_paths(vec![audio.clone()]);
         assert_eq!(added.len(), 1);
-        let existing =
-            push_recent(&mut app, Some(audio.clone()), old_transcript.clone(), Some(5.0), Vec::new());
+        let existing = push_recent(
+            &mut app,
+            Some(audio.clone()),
+            old_transcript.clone(),
+            Some(5.0),
+            Vec::new(),
+        );
         let finished_at = app.recent[existing].finished_at;
 
         let _ = app.update(Message::TranscriptAdopted(
@@ -31692,10 +31712,7 @@ mod tests {
             Glide::Snap
         );
         // The first move after Follow is switched on always lands.
-        assert_eq!(
-            glide_shape(true, false, row, row, true, false),
-            Glide::Snap
-        );
+        assert_eq!(glide_shape(true, false, row, row, true, false), Glide::Snap);
         // Direction does not matter.
         assert_eq!(
             glide_shape(true, false, -row, row, false, false),
@@ -31730,10 +31747,7 @@ mod tests {
             glide_shape(true, true, FOLLOW_DEADBAND - 0.5, row, false, false),
             Glide::Snap
         );
-        assert_eq!(
-            glide_shape(true, true, row, row, true, false),
-            Glide::Snap
-        );
+        assert_eq!(glide_shape(true, true, row, row, true, false), Glide::Snap);
     }
 
     #[test]
@@ -31761,7 +31775,10 @@ mod tests {
             app.correct_follow_offset(1200.0, expected + 60.0, 400.0, 1200.0),
             None
         );
-        assert!(app.scroll_anim.is_none(), "a hand scroll must stop the glide");
+        assert!(
+            app.scroll_anim.is_none(),
+            "a hand scroll must stop the glide"
+        );
         assert!(
             !app.follow_playhead,
             "a hand scroll must turn Follow off rather than snap back"
@@ -31830,7 +31847,9 @@ mod tests {
         let anim = app.scroll_anim.expect("a click should ease to the line");
         assert!(anim.jump);
         assert!(anim.tau >= FOLLOW_GLIDE_TAU);
-        let target = app.follow_target(app.line_for_playhead(app.playhead).unwrap()).unwrap();
+        let target = app
+            .follow_target(app.line_for_playhead(app.playhead).unwrap())
+            .unwrap();
         assert_eq!(anim.target, target);
 
         // The very next seek of a scrub is the same gesture: land at once so the
@@ -31876,7 +31895,10 @@ mod tests {
         }
         assert!(app.scroll_anim.is_none(), "the glide did not land");
         assert_eq!(app.follow_offset, Some(400.0));
-        assert!(steps > 4, "the glide should take several frames, took {steps}");
+        assert!(
+            steps > 4,
+            "the glide should take several frames, took {steps}"
+        );
 
         let _ = std::fs::remove_dir_all(&media);
     }
@@ -32252,7 +32274,9 @@ mod tests {
         app.work_total = 100.0;
         assert!(app.eta_prior.is_none());
 
-        let view = app.estimate_remaining().expect("a phase, even without a number");
+        let view = app
+            .estimate_remaining()
+            .expect("a phase, even without a number");
         assert_eq!(view.phase, EtaPhase::Transcribing);
         assert_eq!(view.remaining, None, "a rate was invented");
 
@@ -32301,12 +32325,24 @@ mod tests {
         app.status = Status::Running;
         app.stage_id = "transcription".to_string();
         app.queue.clear();
-        app.queue
-            .push(eta_item(&config.dir, "current.mp3", ItemStatus::Running, Some(400.0)));
-        app.queue
-            .push(eta_item(&config.dir, "next.mp3", ItemStatus::Pending, Some(200.0)));
-        app.queue
-            .push(eta_item(&config.dir, "last.mp3", ItemStatus::Pending, Some(300.0)));
+        app.queue.push(eta_item(
+            &config.dir,
+            "current.mp3",
+            ItemStatus::Running,
+            Some(400.0),
+        ));
+        app.queue.push(eta_item(
+            &config.dir,
+            "next.mp3",
+            ItemStatus::Pending,
+            Some(200.0),
+        ));
+        app.queue.push(eta_item(
+            &config.dir,
+            "last.mp3",
+            ItemStatus::Pending,
+            Some(300.0),
+        ));
         app.current_index = Some(0);
         app.work_done = 100.0;
         app.work_total = 400.0;
@@ -32542,7 +32578,10 @@ mod tests {
         let _ = app.update(Message::Tick);
         let shown = app.eta_shown.expect("estimate");
         assert_eq!(shown.phase, EtaPhase::Diarizing);
-        assert!((shown.remaining.expect("number") - 20.0).abs() <= 2.0, "{shown:?}");
+        assert!(
+            (shown.remaining.expect("number") - 20.0).abs() <= 2.0,
+            "{shown:?}"
+        );
     }
 
     #[test]
@@ -32607,18 +32646,17 @@ mod tests {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).unwrap();
         }
-        std::fs::write(
-            &path,
-            r#"{"eta_diarize":0.0018,"eta_prepare":0.000061}"#,
-        )
-        .unwrap();
+        std::fs::write(&path, r#"{"eta_diarize":0.0018,"eta_prepare":0.000061}"#).unwrap();
 
         let app = pro_app();
         assert_eq!(app.diarize_prior, None, "garbage kept as a measurement");
         assert_eq!(app.prepare_prior, None);
 
         // And the estimate falls back to the built-in rates rather than zero.
-        assert_eq!(app.diarize_prior.unwrap_or(DIARIZE_DEFAULT), DIARIZE_DEFAULT);
+        assert_eq!(
+            app.diarize_prior.unwrap_or(DIARIZE_DEFAULT),
+            DIARIZE_DEFAULT
+        );
     }
 
     #[test]
@@ -32777,11 +32815,9 @@ mod tests {
         let dir = config.dir.clone();
 
         let mut app = pro_app();
-        for (name, favorite, finished_at) in [
-            ("one", true, 30),
-            ("two", true, 20),
-            ("three", true, 10),
-        ] {
+        for (name, favorite, finished_at) in
+            [("one", true, 30), ("two", true, 20), ("three", true, 10)]
+        {
             app.recent.push(RecentEntry {
                 audio: Some(dir.join(format!("{name}.mp3"))),
                 transcript: Some(dir.join(format!("{name}.txt"))),
@@ -32803,7 +32839,10 @@ mod tests {
         assert!(app.favorite_drag.is_none());
         assert_eq!(app.favorite_indices(), vec![2, 0, 1]);
         assert_eq!(
-            app.recent.iter().map(|entry| entry.finished_at).collect::<Vec<_>>(),
+            app.recent
+                .iter()
+                .map(|entry| entry.finished_at)
+                .collect::<Vec<_>>(),
             vec![30, 20, 10],
             "reordering Favorites must not reorder History"
         );
@@ -32892,7 +32931,10 @@ mod tests {
         let rows = app.row_menu_rows(PaneTab::Recordings, Some(index), &scheme);
         let retry = menu_entry(&rows, "Retry recording");
         assert!(!retry.enabled);
-        assert!(retry.hint.as_deref().is_some_and(|hint| hint.contains("missing")));
+        assert!(retry
+            .hint
+            .as_deref()
+            .is_some_and(|hint| hint.contains("missing")));
 
         let _ = std::fs::remove_dir_all(&media);
     }
@@ -33003,7 +33045,10 @@ mod tests {
         let info = &rows[rows.len() - 2];
         assert_eq!(info.label, "Info");
         assert!(info.separator_before);
-        assert!(matches!(info.action, Some(Message::OpenInfo(PaneTab::History, 0))));
+        assert!(matches!(
+            info.action,
+            Some(Message::OpenInfo(PaneTab::History, 0))
+        ));
 
         // Queue: pending rows offer Transcribe; a running row offers only the
         // live transcript and no removal.
@@ -33019,7 +33064,10 @@ mod tests {
         let info = rows.last().expect("no Info row");
         assert_eq!(info.label, "Info");
         assert!(info.separator_before);
-        assert!(matches!(info.action, Some(Message::OpenInfo(PaneTab::Queue, 0))));
+        assert!(matches!(
+            info.action,
+            Some(Message::OpenInfo(PaneTab::Queue, 0))
+        ));
 
         app.queue[0].status = ItemStatus::Running;
         let rows = app.row_menu_rows(PaneTab::Queue, Some(0), &scheme);
@@ -33137,10 +33185,20 @@ mod tests {
         let audio = media.join("talk.mp3");
         std::fs::write(&audio, b"audio").unwrap();
         let transcript = media.join("talk.txt");
-        std::fs::write(&transcript, "[00:00] SPEAKER 1: hi\n[00:05] SPEAKER 2: bye\n").unwrap();
+        std::fs::write(
+            &transcript,
+            "[00:00] SPEAKER 1: hi\n[00:05] SPEAKER 2: bye\n",
+        )
+        .unwrap();
 
         let mut app = pro_app();
-        push_recent(&mut app, Some(audio), transcript.clone(), Some(10.0), vec![0.2; 16]);
+        push_recent(
+            &mut app,
+            Some(audio),
+            transcript.clone(),
+            Some(10.0),
+            vec![0.2; 16],
+        );
 
         // The menu's format entry only captures the row and asks for a name.
         let _ = app.update(Message::ExportRecentAs(0, ExportFormat::Srt));
@@ -33417,10 +33475,7 @@ mod tests {
             item: None,
             captured: 0.0,
         });
-        assert_eq!(
-            app.record_button_state(),
-            ("Stop", true, "Stop recording")
-        );
+        assert_eq!(app.record_button_state(), ("Stop", true, "Stop recording"));
 
         app.record = Some(RecordSession {
             phase: RecordPhase::Preparing,
@@ -33451,7 +33506,10 @@ mod tests {
         let origin = App::panel_origin();
         assert_eq!(menu.tab, PaneTab::History);
         assert_eq!(menu.index, None);
-        assert_eq!(menu.position, Point::new(origin.x + point.x, origin.y + point.y));
+        assert_eq!(
+            menu.position,
+            Point::new(origin.x + point.x, origin.y + point.y)
+        );
 
         let _ = app.update(Message::Escape);
         assert!(app.row_menu.is_none());
@@ -33677,9 +33735,7 @@ mod tests {
         assert_eq!(view.numeral, 2);
         assert_eq!(view.remaining, Duration::from_millis(1_600));
 
-        let view = app
-            .countdown_view(base + Duration::from_secs(1))
-            .unwrap();
+        let view = app.countdown_view(base + Duration::from_secs(1)).unwrap();
         assert_eq!(view.numeral, 1);
         assert_eq!(view.remaining, Duration::from_secs(1));
 
@@ -33807,10 +33863,7 @@ mod tests {
 
         assert!(!app.recording_row_dimmed(PaneTab::Recordings, 0, false));
         assert!(app.recording_row_dimmed(PaneTab::Recordings, 1, false));
-        assert_eq!(
-            app.recent_row_meta(0, PaneTab::Recordings).0,
-            "Preparing"
-        );
+        assert_eq!(app.recent_row_meta(0, PaneTab::Recordings).0, "Preparing");
 
         if let Some(session) = app.record.as_mut() {
             session.phase = RecordPhase::Capturing;
@@ -33939,10 +33992,7 @@ mod tests {
         let action = app.recent_footer_action(PaneTab::History);
         assert_eq!(action.label, "Retranscribe");
         assert!(action.message.is_none());
-        assert_eq!(
-            action.tooltip,
-            "Select a transcript to transcribe it again"
-        );
+        assert_eq!(action.tooltip, "Select a transcript to transcribe it again");
 
         app.selected_recent = Some(0);
         let action = app.recent_footer_action(PaneTab::History);
@@ -33957,10 +34007,7 @@ mod tests {
         app.recent[0].audio = None;
         let action = app.recent_footer_action(PaneTab::History);
         assert!(action.message.is_none());
-        assert_eq!(
-            action.tooltip,
-            "Select a transcript to transcribe it again"
-        );
+        assert_eq!(action.tooltip, "Select a transcript to transcribe it again");
 
         let _ = std::fs::remove_dir_all(&media);
     }
@@ -34150,10 +34197,13 @@ mod tests {
         assert_ne!(button_label(&light), Color::WHITE);
         // A custom dark palette is detected from the background, not from a
         // hard-coded theme identity.
-        let custom = iced::Theme::custom("test".to_string(), iced::theme::Palette {
-            background: Color::from_rgb(0.05, 0.05, 0.05),
-            ..iced::theme::Palette::LIGHT
-        });
+        let custom = iced::Theme::custom(
+            "test".to_string(),
+            iced::theme::Palette {
+                background: Color::from_rgb(0.05, 0.05, 0.05),
+                ..iced::theme::Palette::LIGHT
+            },
+        );
         assert_eq!(button_label(&custom), Color::WHITE);
     }
 }

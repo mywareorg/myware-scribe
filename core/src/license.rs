@@ -475,16 +475,15 @@ fn hex_nibble(byte: u8) -> Option<u8> {
 }
 
 fn key_bytes(hex_text: &str) -> Result<[u8; 32], String> {
-    let bytes = decode_hex(hex_text)
-        .ok_or_else(|| "the built-in licence key is not hex".to_string())?;
+    let bytes =
+        decode_hex(hex_text).ok_or_else(|| "the built-in licence key is not hex".to_string())?;
     bytes
         .try_into()
         .map_err(|_| "the built-in licence key is not 32 bytes".to_string())
 }
 
 fn signature_bytes(hex_text: &str) -> Result<[u8; 64], String> {
-    let bytes =
-        decode_hex(hex_text).ok_or_else(|| "the signature is not hex".to_string())?;
+    let bytes = decode_hex(hex_text).ok_or_else(|| "the signature is not hex".to_string())?;
     bytes
         .try_into()
         .map_err(|_| "the signature is not 64 bytes".to_string())
@@ -502,9 +501,7 @@ pub fn installed(now: u64) -> Option<Result<Claims, String>> {
     match std::fs::read_to_string(&path) {
         Ok(text) => Some(verify(&text, PUBLIC_KEY, now)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(error) => Some(Err(format!(
-            "could not read the saved licence: {error}"
-        ))),
+        Err(error) => Some(Err(format!("could not read the saved licence: {error}"))),
     }
 }
 
@@ -515,8 +512,7 @@ fn persist_document(document: &str) -> Result<(), String> {
         std::fs::create_dir_all(parent)
             .map_err(|error| format!("could not create {}: {error}", parent.display()))?;
     }
-    std::fs::write(&path, document)
-        .map_err(|error| format!("could not save the licence: {error}"))
+    std::fs::write(&path, document).map_err(|error| format!("could not save the licence: {error}"))
 }
 
 fn redeem_url() -> String {
@@ -587,8 +583,7 @@ pub fn redeem_key(key: &str, email: &str, now: u64) -> Result<Redemption, String
         }
         Err(ureq::Error::Transport(error)) => {
             return Err(if is_timeout(&error) {
-                "The store did not answer in time. Check your connection and try again."
-                    .to_string()
+                "The store did not answer in time. Check your connection and try again.".to_string()
             } else {
                 "Could not reach myware.org. Check your connection and try again.".to_string()
             });
@@ -970,7 +965,8 @@ impl KeyProvider {
     /// Redeem a key and return the record to adopt. Blocking; call off the UI
     /// thread.
     pub fn redeem(&self, key: &str, email: &str) -> Result<Record, String> {
-        self.redeem_with_remaining(key, email).map(|done| done.record)
+        self.redeem_with_remaining(key, email)
+            .map(|done| done.record)
     }
 
     /// Redeem a key and keep the store's unlock count, for a caller that wants
@@ -1150,9 +1146,8 @@ mod tests {
     /// The exact payload the store signs, ending with the newline before the
     /// seam.
     fn payload(app: Option<&str>, tier: &str, expires: Option<u64>) -> String {
-        let mut payload = format!(
-            "subject = \"someone@example.com\"\ntier = \"{tier}\"\nissued = 1794947741\n"
-        );
+        let mut payload =
+            format!("subject = \"someone@example.com\"\ntier = \"{tier}\"\nissued = 1794947741\n");
         if let Some(app) = app {
             payload.push_str(&format!("app = \"{app}\"\n"));
         }
@@ -1333,9 +1328,7 @@ mod tests {
         // renamed a marker. Development builds trust the record, so the tier
         // survives; an unknown marker no longer reads as a purchase.
         for marker in ["store", "some-future-store", ""] {
-            let text = format!(
-                r#"{{"pro":true,"source":"{marker}","checked_unix":null}}"#
-            );
+            let text = format!(r#"{{"pro":true,"source":"{marker}","checked_unix":null}}"#);
             let record: Record = serde_json::from_str(&text).expect("an old record must load");
             assert!(record.pro);
             let mut state = State {
@@ -1413,13 +1406,7 @@ mod tests {
         assert_eq!(within.source, Source::Store);
 
         // Outside the grace window the authority does not help.
-        let expired = resolve_access(
-            &record,
-            None,
-            &authority,
-            at(2_000_000 + 31 * 86_400),
-            true,
-        );
+        let expired = resolve_access(&record, None, &authority, at(2_000_000 + 31 * 86_400), true);
         assert_eq!(expired.tier, Tier::Free);
 
         // Without a Store authority the record is only a cache.
@@ -1456,9 +1443,6 @@ mod tests {
     #[test]
     fn the_shipped_path_requires_corroboration() {
         // The single switch that separates the development and shipped paths.
-        assert_eq!(
-            TRUST_CACHED_RECORD,
-            cfg!(debug_assertions) || cfg!(test),
-        );
+        assert_eq!(TRUST_CACHED_RECORD, cfg!(debug_assertions) || cfg!(test),);
     }
 }

@@ -414,10 +414,7 @@ fn run_license_show() -> i32 {
     println!("Tier: {}", state.access.tier.label());
     println!("Source: {}", state.access.source.label());
 
-    let now_s = now
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
+    let now_s = now.duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
     match license::installed(now_s) {
         None => {
             println!("Token: none");

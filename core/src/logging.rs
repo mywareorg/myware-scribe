@@ -53,7 +53,11 @@ pub fn init() -> Option<PathBuf> {
     let active = dir.join("myware.log");
     rotate(&dir, &active);
 
-    let file = OpenOptions::new().create(true).append(true).open(&active).ok()?;
+    let file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&active)
+        .ok()?;
     SINK.set(Mutex::new(file)).ok()?;
     info(format!(
         "MyWare Scribe {} starting ({} {})",
@@ -123,7 +127,9 @@ pub fn crash(report: &str) -> Option<PathBuf> {
 }
 
 fn prune_crashes(dir: &std::path::Path) {
-    let Ok(entries) = fs::read_dir(dir) else { return };
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
     let mut crashes: Vec<PathBuf> = entries
         .filter_map(Result::ok)
         .map(|entry| entry.path())

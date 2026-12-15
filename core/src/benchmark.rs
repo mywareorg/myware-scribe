@@ -17,12 +17,20 @@ const CLIP_SECONDS: f32 = 12.0;
 #[derive(Debug, Clone)]
 pub enum BenchmarkEvent {
     CpuStarted,
-    CpuFinished { seconds: f64 },
+    CpuFinished {
+        seconds: f64,
+    },
     GpuStarted,
-    GpuFinished { seconds: f64 },
-    GpuFailed { message: String },
+    GpuFinished {
+        seconds: f64,
+    },
+    GpuFailed {
+        message: String,
+    },
     /// CPU setup or transcription failed; calibration cannot continue.
-    Failed { message: String },
+    Failed {
+        message: String,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -85,13 +93,7 @@ where
     notify(BenchmarkEvent::CpuStarted);
     let cpu = asr::Transcriber::load_cpu(&model)?;
     let start = Instant::now();
-    cpu.transcribe_with_threads_and_language(
-        clip,
-        cpu.threads(),
-        Some("en"),
-        fast,
-        best_of,
-    )?;
+    cpu.transcribe_with_threads_and_language(clip, cpu.threads(), Some("en"), fast, best_of)?;
     let cpu_seconds = start.elapsed().as_secs_f64();
     notify(BenchmarkEvent::CpuFinished {
         seconds: cpu_seconds,
@@ -115,13 +117,9 @@ where
 
     notify(BenchmarkEvent::GpuStarted);
     let start = Instant::now();
-    if let Err(message) = gpu.transcribe_with_threads_and_language(
-        clip,
-        gpu.threads(),
-        Some("en"),
-        fast,
-        best_of,
-    ) {
+    if let Err(message) =
+        gpu.transcribe_with_threads_and_language(clip, gpu.threads(), Some("en"), fast, best_of)
+    {
         notify(BenchmarkEvent::GpuFailed {
             message: message.clone(),
         });

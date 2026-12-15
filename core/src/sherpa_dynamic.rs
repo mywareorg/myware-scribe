@@ -163,9 +163,7 @@ fn load() -> Result<Api, String> {
                 .ok()
                 .and_then(|exe| exe.parent().map(|parent| parent.display().to_string()))
                 .unwrap_or_else(|| "an unknown directory".to_string());
-            format!(
-                "sherpa-onnx-c-api.dll was not found in {dir}; reinstall MyWare Scribe"
-            )
+            format!("sherpa-onnx-c-api.dll was not found in {dir}; reinstall MyWare Scribe")
         })?;
     let path = path.canonicalize().unwrap_or(path);
 
@@ -198,23 +196,14 @@ fn load() -> Result<Api, String> {
                 &library,
                 b"SherpaOnnxOfflineSpeakerDiarizationDestroyResult\0",
             )?,
-            create_extractor: resolve(
-                &library,
-                b"SherpaOnnxCreateSpeakerEmbeddingExtractor\0",
-            )?,
-            destroy_extractor: resolve(
-                &library,
-                b"SherpaOnnxDestroySpeakerEmbeddingExtractor\0",
-            )?,
+            create_extractor: resolve(&library, b"SherpaOnnxCreateSpeakerEmbeddingExtractor\0")?,
+            destroy_extractor: resolve(&library, b"SherpaOnnxDestroySpeakerEmbeddingExtractor\0")?,
             extractor_dim: resolve(&library, b"SherpaOnnxSpeakerEmbeddingExtractorDim\0")?,
             extractor_stream: resolve(
                 &library,
                 b"SherpaOnnxSpeakerEmbeddingExtractorCreateStream\0",
             )?,
-            extractor_ready: resolve(
-                &library,
-                b"SherpaOnnxSpeakerEmbeddingExtractorIsReady\0",
-            )?,
+            extractor_ready: resolve(&library, b"SherpaOnnxSpeakerEmbeddingExtractorIsReady\0")?,
             extractor_compute: resolve(
                 &library,
                 b"SherpaOnnxSpeakerEmbeddingExtractorComputeEmbedding\0",

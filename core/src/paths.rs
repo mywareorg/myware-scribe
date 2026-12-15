@@ -86,7 +86,11 @@ pub fn entries() -> Vec<Entry> {
 /// The table as plain text.
 pub fn report() -> String {
     let mut out = String::new();
-    let _ = writeln!(out, "cwd: {}", std::env::current_dir().unwrap_or_default().display());
+    let _ = writeln!(
+        out,
+        "cwd: {}",
+        std::env::current_dir().unwrap_or_default().display()
+    );
     for row in entries() {
         let path = match &row.path {
             Some(path) => path.display().to_string(),

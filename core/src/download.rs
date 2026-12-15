@@ -720,8 +720,7 @@ mod tests {
 
     #[test]
     fn sha256_of_known_content() {
-        let path =
-            std::env::temp_dir().join(format!("myware-scribe-sha-{}", std::process::id()));
+        let path = std::env::temp_dir().join(format!("myware-scribe-sha-{}", std::process::id()));
         fs::write(&path, b"abc").unwrap();
         let hash = sha256_file(&path).unwrap();
         let _ = fs::remove_file(&path);
