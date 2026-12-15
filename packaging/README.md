@@ -15,17 +15,20 @@ below separate.
 
 ## Sideload MSIX (what `download.astro` serves)
 
-Build it with the sideload identity and sign it:
+Build it with the sideload identity; signing happens on CI (the shared
+myware-ci engine -- see `docs/decisions/0004-windows-signing-shared-ci.md`),
+so a local run builds and packs only:
 
 ```powershell
-# Once, on the release machine. The private key stays in Cert:\CurrentUser\My;
-# the .pfx and .cer are written to C:\keys (override with -PfxPath).
-powershell -ExecutionPolicy Bypass -File .\scripts\make-test-cert.ps1
-
 powershell -ExecutionPolicy Bypass -File .\scripts\build-windows.ps1 `
-    -SkipTests -Release -Sideload -Sign `
-    -CertificatePath C:\keys\myware-test.pfx -CertificatePassword myware-test
+    -SkipTests -Release -Sideload
 ```
+
+The self-signed `make-test-cert.ps1` flow is gone: a signed package must carry
+the Azure certificate profile's subject (`packaging/identity.sideload.json`
+is pinned to it) or Windows refuses the install. A local `.pfx` escape hatch
+still exists as `-Sign -CertificatePath ...`; the group contract keeps all
+release signing on CI.
 
 `-Sideload` selects `packaging/identity.sideload.json`, implies `-Msix`, and
 refuses to build without `MYWARE_SCRIBE_LICENCE_PUBKEY` (pass `-LicencePubkey`
