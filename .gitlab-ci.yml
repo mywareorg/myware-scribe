@@ -47,6 +47,20 @@ spec:
       description: 'Optional: the tag that job built. Provenance echo only.'
 ---
 
+# The licence PUBLIC key: it verifies licence signatures and signs nothing,
+# so naming it in CI costs no secrecy. Set globally rather than per job because
+# two different jobs need it -- windows-build compiles it into the binary, and
+# windows-sign (-StageOnly, from the myware-ci template) re-runs
+# build-windows.ps1, which THROWS for -Sideload when the key is absent.
+#
+# It was previously set only under linux-build, so the whole Windows chain
+# logged "Baking the committed default licence public key ...; MYWARE_SCRIBE_
+# LICENCE_PUBKEY is not set" and baked the fallback without saying the wiring
+# was missing. Same value as core/src/license.rs LICENCE_PUBKEY_DEFAULT and,
+# deliberately, myware-voice/src/licence.rs LICENCE_PUBKEY_DEFAULT.
+variables:
+  MYWARE_SCRIBE_LICENCE_PUBKEY: "11a1ac6317afb8a5fbb53d47933a24b7dac94138b9b76b662ddfd479d6040cb6"
+
 # The shared Windows sign chain (engine, bootstrap, repair fetch) comes from
 # myware-ci at a pinned ref -- see its README. Keep `ref:` and
 # `inputs.scripts_ref` on the same tag.
