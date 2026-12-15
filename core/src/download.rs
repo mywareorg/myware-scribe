@@ -685,11 +685,11 @@ mod tests {
         let spec = models::spec("whisper-accuracy").unwrap();
         let urls = mirrors(
             spec,
-            Some("https://example.test/packages/hippo-models/1.0.0/"),
+            Some("https://example.test/packages/myware-models/1.0.0/"),
         );
         assert_eq!(
             urls.first().unwrap(),
-            "https://example.test/packages/hippo-models/1.0.0/ggml-large-v3-turbo-q5_0.bin"
+            "https://example.test/packages/myware-models/1.0.0/ggml-large-v3-turbo-q5_0.bin"
         );
         assert_eq!(urls.len(), spec.mirrors.len() + 1);
     }

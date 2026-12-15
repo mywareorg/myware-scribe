@@ -201,7 +201,7 @@ runtime downloads cannot disagree.
 
 Downloads try, in order: `MYWARE_SCRIBE_MODEL_MIRROR` (an extra base URL that
 serves `<file>`), the public GitLab package mirror
-(`librewarelive/hippo-transcribe-models`, the project `models.lock.json`
+(`librewarelive/myware-transcribe-models`, the project `models.lock.json`
 pins), then the pinned upstream Hugging Face / k2-fsa URLs as fallbacks.
 
 Release artefacts do not bundle the model set: files are fetched on first run.

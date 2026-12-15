@@ -261,7 +261,7 @@ linux-build:
 #
 # GitLab does not count the package registry against the repository/LFS quota,
 # so the large files never enter git history. The resulting URL is:
-#   $CI_API_V4_URL/projects/$MODELS_PROJECT_ID/packages/generic/hippo-models/<version>/<file>
+#   $CI_API_V4_URL/projects/$MODELS_PROJECT_ID/packages/generic/myware-models/<version>/<file>
 #
 # Set MODELS_PROJECT_ID to the project that serves the URLs in
 # models.lock.json (not this app project) and MODELS_UPLOAD_TOKEN (a project,
@@ -289,7 +289,7 @@ publish-models:
       status=0
       for file in $files; do
         name=$(basename "$file")
-        url="$CI_API_V4_URL/projects/$project_id/packages/generic/hippo-models/$MODELS_PACKAGE_VERSION/$name"
+        url="$CI_API_V4_URL/projects/$project_id/packages/generic/myware-models/$MODELS_PACKAGE_VERSION/$name"
         code=$(curl -s -o /dev/null -w '%{http_code}' \
           --header "PRIVATE-TOKEN: $MODELS_UPLOAD_TOKEN" "$url")
         if [ "$code" = "200" ]; then
@@ -331,7 +331,7 @@ publish-briefing-model:
     - test -n "$MODELS_PROJECT_ID" || { echo "MODELS_PROJECT_ID is not set"; exit 1; }
     - |
       project_id="$MODELS_PROJECT_ID"
-      url="$CI_API_V4_URL/projects/$project_id/packages/generic/hippo-models/$MODELS_PACKAGE_VERSION/$BRIEFING_MODEL"
+      url="$CI_API_V4_URL/projects/$project_id/packages/generic/myware-models/$MODELS_PACKAGE_VERSION/$BRIEFING_MODEL"
       code=$(curl -s -o /dev/null -w '%{http_code}' \
         --header "PRIVATE-TOKEN: $MODELS_UPLOAD_TOKEN" "$url")
       if [ "$code" = "200" ]; then
@@ -342,13 +342,13 @@ publish-briefing-model:
     - echo "$BRIEFING_SHA256  $BRIEFING_MODEL" | sha256sum -c -
     - |
       project_id="$MODELS_PROJECT_ID"
-      url="$CI_API_V4_URL/projects/$project_id/packages/generic/hippo-models/$MODELS_PACKAGE_VERSION/$BRIEFING_MODEL"
+      url="$CI_API_V4_URL/projects/$project_id/packages/generic/myware-models/$MODELS_PACKAGE_VERSION/$BRIEFING_MODEL"
       echo "uploading $BRIEFING_MODEL ($(wc -c < "$BRIEFING_MODEL") bytes)"
       curl --fail --show-error --upload-file "$BRIEFING_MODEL" \
         --header "PRIVATE-TOKEN: $MODELS_UPLOAD_TOKEN" "$url"
     - |
       project_id="$MODELS_PROJECT_ID"
-      url="$CI_API_V4_URL/projects/$project_id/packages/generic/hippo-models/$MODELS_PACKAGE_VERSION/$BRIEFING_MODEL"
+      url="$CI_API_V4_URL/projects/$project_id/packages/generic/myware-models/$MODELS_PACKAGE_VERSION/$BRIEFING_MODEL"
       echo "verify without credentials:"
       code=$(curl -sIL -o /dev/null -w '%{http_code}' "$url")
       if [ "$code" != "200" ]; then
