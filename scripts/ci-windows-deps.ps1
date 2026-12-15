@@ -1,16 +1,18 @@
 #Requires -Version 5.1
 <#
 .SYNOPSIS
-  Make the hosted Windows CI image able to build this repo, and log what it found.
+  Add what myware-scribe's Windows build needs on top of the shared bootstrap,
+  and log what it found.
 
 .DESCRIPTION
-  GitLab's hosted Windows runner (Beta) hands each job a fresh VM with an
-  unpublished toolset, and the beta documentation's answer is that a job installs
-  what it needs. So this script prints an inventory, installs Rust when cargo is
-  absent, installs the VS Build Tools C++ workload when MSVC is absent, installs
-  LLVM when libclang is absent, and fails with one clear sentence if the machine
-  still cannot build. build-windows.ps1 keeps owning the build; this only makes
-  the machine able to run it.
+  Run after myware-ci's ci-windows-bootstrap.ps1 (fetched by .myware-ci-fetch),
+  which installs Rust and the VS Build Tools C++ workload but not LLVM. This app
+  needs libclang: llama-cpp-sys-2 always runs bindgen and has no bundled
+  fallback, while whisper-rs-sys can fall back to pregenerated bindings. This
+  script prints an inventory and installs LLVM when libclang is absent, so the
+  shared bootstrap can stay generic. The Rust and MSVC checks below are the
+  originals kept idempotent: they find what the shared bootstrap already
+  installed and install nothing twice.
 
   What scripts/build-windows.ps1 needs, and where it comes from here:
     - Rust stable MSVC (cargo, rustc, and link.exe from the VS toolchain):

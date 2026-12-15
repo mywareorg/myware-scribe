@@ -27,7 +27,7 @@ powershell -ExecutionPolicy Bypass -File .\scripts\install-msix.ps1
 param(
     # Package to install. Defaults to the newest .msix under dist.
     [string]$Msix,
-    # Certificate to trust. make-test-cert.ps1 writes one beside the .pfx.
+    # Certificate to trust, exported from the certificate that signed the package.
     [string]$CerPath = "C:\keys\myware-test.cer",
     # Install without importing the certificate (needs Developer Mode).
     [switch]$SkipTrust,
@@ -107,7 +107,7 @@ The Store re-signs its upload, so keep this file for Partner Center and sign a c
 # the argument list is quoted because the repo path can contain spaces.
 if (-not $SkipTrust -and -not (Test-Elevated)) {
     if (-not (Test-Path $certificate)) {
-        throw "Certificate not found: $certificate (create one with .\scripts\make-test-cert.ps1)"
+        throw "Certificate not found: $certificate (export it from the certificate that signed the package)"
     }
     Write-Step "Elevating to trust $certificate"
     $arguments = @(

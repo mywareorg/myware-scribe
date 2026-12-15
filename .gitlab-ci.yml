@@ -2,22 +2,66 @@
 # does not build (frequent pushes must not burn runner capacity); `pages` still
 # publishes, and the model-publish jobs stay manual.
 #
-# Two build jobs, one per platform. A push or merge request that touches only
-# docs or artwork does not trigger them (`changes:` below); a tag always builds
-# both, because a tag is the release. Each job carries `interruptible: true`, so
-# a superseded commit cancels instead of finishing, and its own `resource_group`
-# (one shared group would serialise the two platforms against each other).
+# The Windows pipeline is the shared group chain from myware-ci: one copy of the
+# signing engine and the runner-side glue, pinned, consumed by `include:` so
+# myware-scribe and myware-voice cannot drift into different vintages again
+# (see myware-ci/README.md and myware-voice's 0003 amendment). Three Windows
+# jobs, one per step:
 #
-# CI emits the artefacts with checksums: scribe-linux-x86_64.tar.gz (+ .sha256)
-# and scribe-windows-x64.zip (+ .sha256). The Windows binaries and the MSIX are
-# signed with Azure Trusted Signing when the six variables in windows-build are
-# set, and carry the test/self-signed certificate otherwise (see
-# scripts/sign-azure.ps1, scripts/sign-msix.ps1, scripts/make-test-cert.ps1 and
-# packaging/README.md). Publication to the download host is manual and outside
-# this pipeline: scripts/publish-release.mjs in the myware-store repo uploads to
-# the `myware-releases` R2 bucket served at myware.org /releases/*.
+#   signing-preflight  tag only, from the template: assert the six AZURE_*
+#                      names are set, print set/unset only, never a value.
+#   windows-build      bootstrap, compile, stage into
+#                      dist/myware-scribe-<version>-windows-x64. No signing,
+#                      no zip, no MSIX. The stage is an artefact.
+#   windows-sign       sign the staged executables, write
+#                      scribe-windows-x64.zip + .sha256, then pack and sign the
+#                      MSIX via scripts/package-msix.ps1. A retry reuses
+#                      windows-build's artefacts, so a signing-only re-run never
+#                      recompiles.
+#   windows-sign-repair  manual only: windows-sign's body run against another
+#                      pipeline's windows-build job, started with the
+#                      sign_repair_job_id pipeline input.
+#
+# The MSIX is now collected (dist/*.msix) -- the old job signed it but never
+# listed it, so the package never left its runner. There is no self-signed test
+# certificate: creating a key container is denied under the hosted runner's
+# service account (NTE_PERM), and the shared engine signs MSIX through
+# psign-tool. On a merge request the six Protected variables are absent by
+# design, so the executables and the MSIX stay unsigned as a packaging smoke;
+# a tag signs with Azure Trusted Signing and fails if a variable is missing or a
+# signature does not verify.
+#
+# Linux and the model/pages jobs are unchanged. CI emits scribe-linux-x86_64.tar.gz
+# (+ .sha256), scribe-windows-x64.zip (+ .sha256) and scribe-windows-x64.msix
+# (+ .sha256). Publication to the download host is manual and outside this
+# pipeline: scripts/publish-release.mjs in the myware-store repo uploads to the
+# `myware-releases` R2 bucket served at myware.org /releases/*.
 
-stages: [build]
+spec:
+  inputs:
+    sign_repair_job_id:
+      default: ''
+      description: 'The windows-build job id whose stage to sign and package. Leave empty to keep windows-sign-repair out of the pipeline.'
+    sign_repair_ref:
+      default: ''
+      description: 'Optional: the tag that job built. Provenance echo only.'
+---
+
+# The shared Windows sign chain (engine, bootstrap, repair fetch) comes from
+# myware-ci at a pinned ref -- see its README. Keep `ref:` and
+# `inputs.scripts_ref` on the same tag.
+include:
+  - project: mywareorg/myware-ci
+    ref: v1
+    file: /templates/windows-ci.yml
+    inputs:
+      app: myware-scribe
+      stage_command: powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/build-windows.ps1 -StageOnly
+      package_command: powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/package-msix.ps1 -SkipBuild
+      stage_glob: dist/*-windows-x64
+      scripts_ref: v1
+
+stages: [preflight, build, sign]
 
 # Shared trigger paths for a binary rebuild. A commit that only touches
 # Markdown, docs/ or notes does not need either build. Tags ignore this list.
@@ -38,51 +82,26 @@ stages: [build]
     - .cargo/**/*
     - .gitlab-ci.yml
 
+# signing-preflight comes from myware-ci's template (same six-name check).
+
 windows-build:
   stage: build
-  # Runner: GitLab.com's hosted Windows runner (Beta — "not recommended for
-  # production workloads"). The image is Windows Server 2022 and its toolset is
-  # not guaranteed: this job wants the MSVC toolchain (cl.exe/link.exe),
-  # PowerShell, Rust, CMake and Ninja (used to compile whisper.cpp/ggml), and
-  # libclang (llama-cpp-sys-2 and whisper-rs-sys generate bindings with bindgen;
-  # whisper has a bundled fallback, llama.cpp does not). The image is bare where
-  # it matters — the hosted Windows image has been observed without cargo — so
-  # ci-windows-bootstrap.ps1 inventories it and installs Rust, the VS Build Tools
-  # and LLVM when they are absent;
-  # windows-env.ps1 fetches what it can at build time (Ensure-SherpaDlls
-  # downloads a standalone 7-Zip extractor when neither 7-Zip nor Git's bzip2 is
-  # present). In the beta the shared compute-minute quota applies in the same
-  # manner as Linux runners, and a fresh VM takes ~5 minutes to provision: a
-  # pending start is normal, a job dead at 0 s with no runner is not. The VM is
-  # not a docker executor — `image:` and `services:` do not work here. If
-  # `saas-windows-medium-amd64` is rejected and the job sits with no runner, the
-  # older `shared-windows`/`windows` tag pair from the beta docs is the
-  # fallback.
+  # Compile and stage only. Signing, zipping and the MSIX belong to windows-sign,
+  # so a signing-only retry can reuse this job's artefacts instead of paying for
+  # the build again.
   #
-  # Optional Azure Trusted Signing (Microsoft "Artifact Signing"). When all six
-  # variables below are masked CI/CD variables on this runner, build-windows.ps1
-  # signs the staged executables before they are zipped, and the job fails if
-  # the sign or verify step fails. When any one of them is missing it signs
-  # nothing, fails for nothing, and the zip carries the same unsigned binary it
-  # always did. The switch lives in scripts/sign-azure.ps1.
+  # The shared scripts arrive via .myware-ci-fetch (before_script). The job then
+  # runs the shared ci-windows-bootstrap.ps1 (Rust, VS Build Tools C++ workload,
+  # the SDK's makeappx/makepri/signtool) and scripts/ci-windows-deps.ps1, which
+  # installs the LLVM/libclang that llama-cpp-sys-2's bindgen needs -- the shared
+  # bootstrap does not install LLVM, and myware-scribe is the app that uses it.
   #
-  # Provisioning, once, before the variables exist:
-  #   1. An Azure subscription with a Trusted Signing (Artifact Signing) account
-  #      and a certificate profile. The profile's organisation identity must
-  #      complete validation first (days to weeks), so start it early.
-  #   2. An Entra app registration with a client secret, granted the
-  #      "Artifact Signing Certificate Profile Signer" role on that account.
-  #   3. The Artifact Signing Client Tools. On the hosted image `winget` may be
-  #      absent and any install is per-run work; if so, install from the Client
-  #      Tools MSI and point AZURE_CODESIGN_DLIB at Azure.CodeSigning.Dlib.dll:
-  #      winget install -e --id Microsoft.Azure.ArtifactSigningClientTools
-  #   4. Masked variables: AZURE_TENANT_ID, AZURE_CLIENT_ID,
-  #      AZURE_CLIENT_SECRET, AZURE_CODESIGN_ENDPOINT,
-  #      AZURE_CODESIGN_ACCOUNT, AZURE_CODESIGN_PROFILE. AZURE_CODESIGN_DLIB is
-  #      optional and only moves the x64 dlib off its default install path.
-  #      Mark all six Protected, and protect main and the v* tag pattern:
-  #      protected variables inject only on protected refs, so merge-request
-  #      builds sign nothing and only main and tags get a production signature.
+  # Runner: GitLab.com's hosted Windows runner (Beta). The image is bare where it
+  # matters -- the first hosted run died at `cargo not found` -- so the bootstrap
+  # installs what is absent. A fresh VM takes ~5 minutes to provision: a pending
+  # start is normal, a job dead at 0 s with no runner is not. The VM is not a
+  # docker executor -- `image:` and `services:` do not work here.
+  extends: .myware-ci-fetch
   tags: [saas-windows-medium-amd64]
   interruptible: true
   resource_group: windows-build
@@ -92,33 +111,110 @@ windows-build:
     - if: $CI_COMMIT_TAG
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
       changes: *build-changes
+  needs:
+    # Tag pipelines wait for the cheap signing check. Merge-request pipelines do
+    # not run it, and `optional` keeps that from being a missing dependency.
+    - job: signing-preflight
+      optional: true
   script:
-    # Inventory the image and install what it lacks (Rust, VS Build Tools,
-    # LLVM). The PATH line below runs in the runner's own session, so the
-    # powershell child after it inherits rustup's install path.
+    # Inventory the image and install what it lacks (Rust, VS Build Tools). The
+    # PATH line below runs in the runner's own session, so the powershell
+    # children after it inherit rustup's install path.
     - powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/ci-windows-bootstrap.ps1
+    - powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/ci-windows-deps.ps1
     - '$env:Path = "$env:USERPROFILE\.cargo\bin;$env:Path"'
-    # gui/Cargo.toml pulls myware-ui as a pinned git dependency, and so does
-    # the Linux build; a plain `cargo` fetch resolves it, so no sibling clone.
-    # The release tests run here: build-windows.ps1 runs them unless -SkipTests.
-    # No -Msix/-Sideload: this job emits the portable zip, not the MSIX.
-    - powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/build-windows.ps1
+    # One script, shared with a local release build: it runs the tests (unless
+    # -SkipTests), builds both executables, verifies the baked licence key, and
+    # writes dist/myware-scribe-<version>-windows-x64. -NoSign leaves the
+    # executables unsigned and -NoZip leaves packaging to windows-sign, because a
+    # signing retry must not pay for a recompile.
+    - powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/build-windows.ps1 -NoSign -NoZip
+  artifacts:
+    when: always
+    expire_in: 1 week
+    paths:
+      - dist/myware-scribe-*-windows-x64/**/*
+      - build-windows.log
+
+# The shared sign-and-package body (.windows-sign-steps) comes from myware-ci's
+# template; windows-sign and windows-sign-repair extend it.
+
+windows-sign:
+  stage: sign
+  # Sign and package the stage windows-build produced, on a fresh VM. The signer
+  # (SafeSign for PE, psign-tool for MSIX, both REST) is downloaded and checked
+  # per run inside the shared sign-azure.ps1; the hosted image carries neither it
+  # nor the SDK tools. The old signtool/dlib bridge is gone -- it fails with
+  # "Access is denied." on this fleet.
+  #
+  # Optional Azure Trusted Signing (Microsoft "Artifact Signing") is all six or
+  # none. On a tag all six are Protected variables and every one is required: a
+  # missing variable or a failed sign/verify step fails the job. On a merge
+  # request they are absent by design, the executables and the MSIX stay
+  # unsigned, and the package is a smoke test rather than an installable
+  # artefact. Signing is idempotent, so a retry against an already-signed stage
+  # does not re-sign.
+  extends: .windows-sign-steps
+  tags: [saas-windows-medium-amd64]
+  interruptible: true
+  resource_group: windows-build
+  rules:
+    - if: $CI_COMMIT_TAG
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+      changes: *build-changes
+  needs:
+    - job: windows-build
+      artifacts: true
   artifacts:
     when: always
     expire_in: 1 week
     paths:
       - dist/*.zip
       - dist/*.sha256
-      - build-windows.log
+      - dist/*.msix
+
+windows-sign-repair:
+  stage: sign
+  # Repair the SIGN chain against an EXISTING windows-build stage from another
+  # pipeline, without recompiling. windows-build costs tens of Windows runner
+  # minutes; windows-sign costs a handful, so a signing or packaging fix must be
+  # provable for minutes rather than the full build.
+  #
+  # The stage is fetched in-script by myware-ci's .windows-sign-repair (the
+  # anonymous /jobs/<id>/artifacts endpoint; needs:project is Premium-only).
+  # Never runs implicitly: the job exists only for a pipeline deliberately
+  # started with sign_repair_job_id set, which is also the compute-cost control.
+  # Trigger: Build > Pipelines > Run pipeline > ref main, then set
+  # sign_repair_job_id to the windows-build job id (from its job-page URL) and
+  # sign_repair_ref to the tag it built.
+  #
+  # Signing policy is windows-sign's, unchanged: all six AZURE_* variables or
+  # none, on Azure Trusted Signing, with no local certificate anywhere.
+  extends: .windows-sign-repair
+  tags: [saas-windows-medium-amd64]
+  interruptible: true
+  resource_group: windows-build
+  variables:
+    SIGN_REPAIR_JOB_ID: $[[ inputs.sign_repair_job_id ]]
+    SIGN_REPAIR_REF: $[[ inputs.sign_repair_ref ]]
+  rules:
+    - if: '"$[[ inputs.sign_repair_job_id ]]" != ""'
+  artifacts:
+    when: always
+    expire_in: 1 week
+    paths:
+      - dist/*.zip
+      - dist/*.sha256
+      - dist/*.msix
 
 # Runner: the hosted Linux docker runner, untagged, because `tags: [linux]`
 # matched no runner on this instance and every job that carried it died at 0 s.
-# The image needs ALSA, xkbcommon and Wayland development libraries (cpal and
-# the iced window build against them), CMake, clang and libclang-dev
-# (sherpa-onnx, whisper.cpp and llama.cpp are built from source, and
-# llama-cpp-sys-2 always runs bindgen), and a Rust toolchain with the
-# clippy component (`cargo lint` is `clippy --workspace --all-targets`, per
-# .cargo/config.toml); the first script lines install exactly that.
+# The image needs ALSA, xkbcommon and Wayland development libraries (cpal and the
+# iced window build against them), CMake, clang and libclang-dev (sherpa-onnx,
+# whisper.cpp and llama.cpp are built from source, and llama-cpp-sys-2 always
+# runs bindgen), and a Rust toolchain with the clippy component (`cargo lint` is
+# `clippy --workspace --all-targets`, per .cargo/config.toml); the first script
+# lines install exactly that.
 #
 # Baked licence key: MYWARE_SCRIBE_LICENCE_PUBKEY is set below to the shipping
 # public key, the same value as core/src/license.rs LICENCE_PUBKEY_DEFAULT and

@@ -192,7 +192,7 @@ foreach ($package in $packages) {
         $verdict += "FAIL"
         $verdict += "The certificate subject does not match the manifest publisher."
         $verdict += "Windows refuses to install such a package regardless of trust."
-        $verdict += "Fix: .\scripts\make-test-cert.ps1 -Subject `"$publisher`" -Force, then re-sign."
+        $verdict += "Fix: the signing certificate's subject must equal the manifest publisher ($publisher); use a matching code-signing certificate and re-sign."
     } elseif (-not $trusted) {
         $verdict += "FAIL"
         $verdict += "The signing certificate is not trusted by this user."
@@ -202,7 +202,7 @@ foreach ($package in $packages) {
             $verdict += "     Import-Certificate -FilePath `"$cer`" -CertStoreLocation Cert:\LocalMachine\TrustedPeople"
         } else {
             $verdict += "Fix: import the certificate that signed the package into Cert:\CurrentUser\TrustedPeople,"
-            $verdict += "     or re-run .\scripts\make-test-cert.ps1 without -NoTrust and sign again."
+            $verdict += "     or trust the certificate that signed the package and sign again."
         }
     } elseif (-not $machineTrusted) {
         $verdict += "FAIL"

@@ -16,7 +16,7 @@ sidecar. With -Msix the staged binary is also packed into an MSIX: the manifest
 is rendered from packaging/AppxManifest.xml.template and packaging/identity.json,
 and only the executable plus its runtime DLLs are included. Pass -Sideload for
 the download-page package: it uses packaging/identity.sideload.json and must be
-signed with a self-signed certificate. -Release refuses to build without
+signed with Azure Trusted Signing (there is no self-signed fallback). -Release refuses to build without
 MYWARE_SCRIBE_LICENCE_PUBKEY, so a release always names the key it bakes
 instead of falling back to the committed default. deploy.bat, the sample audio
 and the models stay out; the app downloads models on first run. Pass
@@ -30,6 +30,13 @@ debug profile links msvcrtd on Windows.
 Every cargo command is teed to build-windows.log in the repository root. If a
 build fails, the failing command line and the tail of that log are printed.
 
+CI splits this into two jobs: windows-build compiles and stages with
+-NoSign -NoZip, then windows-sign runs this script again with -StageOnly, which
+reuses the stage and signs, zips and (with -Sideload) packages it. A retried
+signing job therefore never recompiles. There is no self-signed test
+certificate: the hosted runner denies key-container creation (NTE_PERM), so an
+MSIX is signed by Azure Trusted Signing or not at all.
+
 Requires:
   - Visual Studio 2022 Build Tools with "Desktop development with C++"
   - Rust stable MSVC (rustup default stable-x86_64-pc-windows-msvc)
@@ -41,16 +48,24 @@ Requires:
 powershell -ExecutionPolicy Bypass -File .\scripts\build-windows.ps1
 
 .EXAMPLE
+# CI windows-build: compile and stage only, no signature and no zip.
+.\scripts\build-windows.ps1 -NoSign -NoZip
+
+.EXAMPLE
+# CI windows-sign: sign and zip the stage windows-build produced, no recompile.
+.\scripts\build-windows.ps1 -StageOnly
+
+.EXAMPLE
 .\scripts\build-windows.ps1 -SkipTests -Version 0.2.0 -OutDir C:\builds
 
 .EXAMPLE
 .\scripts\build-windows.ps1 -SkipTests -Msix -Sign -CertificatePath C:\keys\myware-test.pfx -CertificatePassword hunter2
 
 .EXAMPLE
-# The artefact on the download page: sideload identity, self-signed, no models.
-# Emits dist\scribe-windows-x64.msix (and the zip unless -NoZip).
-.\scripts\build-windows.ps1 -SkipTests -Release -Sideload -Sign `
-    -CertificatePath C:\keys\myware-test.pfx -CertificatePassword myware-test
+# The artefact on the download page: sideload identity, no models. Emits
+# dist\scribe-windows-x64.msix (and the zip unless -NoZip), signed by Azure
+# Trusted Signing when the six AZURE_* variables are set.
+.\scripts\build-windows.ps1 -SkipTests -Release -Sideload
 
 .EXAMPLE
 # The portable zip: dist\scribe-windows-x64.zip, models left out.
@@ -83,6 +98,12 @@ param(
     [switch]$Diagnose,
     [switch]$Clean,
     [switch]$NoZip,
+    # CI split: windows-build compiles and stages with -NoSign -NoZip, then
+    # windows-sign runs this script with -StageOnly to sign and package the
+    # restored stage. -StageOnly skips the toolchain checks, the compile and the
+    # stage copy, and points at the stage windows-build already produced.
+    [switch]$NoSign,
+    [switch]$StageOnly,
     # Retained for callers from when models were bundled by default. Models are
     # now opt-in with -BundleModels, so this is a no-op.
     [switch]$SkipModels,
@@ -240,7 +261,47 @@ if (Test-Path variable:PSNativeCommandUseErrorActionPreference) {
 }
 
 . (Join-Path $PSScriptRoot "windows-env.ps1")
-. (Join-Path $PSScriptRoot "sign-azure.ps1")
+
+# Signing goes through myware-ci's shared engine (scripts/sign-azure.ps1), which
+# CI fetches into scripts/ at job time (.myware-ci-fetch). It signs PE files with
+# SafeSign and MSIX/AppX with psign-tool, both over the Artifact Signing REST
+# :sign API; the signtool/dlib bridge this repo used to dot-source fails with
+# "Access is denied." on the hosted Windows fleet. The shared file is a script
+# with -Files/-Description, not a function library, so these thin wrappers keep
+# this file's call sites and its all-six-or-none rule.
+$azureSigningVariables = @(
+    "AZURE_TENANT_ID", "AZURE_CLIENT_ID", "AZURE_CLIENT_SECRET",
+    "AZURE_CODESIGN_ENDPOINT", "AZURE_CODESIGN_ACCOUNT", "AZURE_CODESIGN_PROFILE"
+)
+
+function Get-MissingAzureSigningVariable {
+    return @($azureSigningVariables | Where-Object {
+            [string]::IsNullOrEmpty([Environment]::GetEnvironmentVariable($_, "Process"))
+        })
+}
+
+function Test-AzureSigningConfigured {
+    return ((Get-MissingAzureSigningVariable).Count -eq 0)
+}
+
+function Write-AzureSigningFallbackNotice {
+    Write-Step "Azure Trusted Signing is not configured; the artefacts stay unsigned"
+}
+
+function Invoke-AzureSigning {
+    param(
+        [Parameter(Mandatory = $true)][string[]]$Files,
+        [Parameter(Mandatory = $true)][string]$Description
+    )
+
+    $engine = Join-Path $PSScriptRoot "sign-azure.ps1"
+    if (-not (Test-Path -LiteralPath $engine)) {
+        throw "The shared signing engine was not found at $engine. CI fetches it from myware-ci into scripts/; for a local Azure sign, copy sign-azure.ps1 and windows-sdk.ps1 from myware-ci/scripts."
+    }
+    # The engine throws on a failed sign or verify and returns early when every
+    # file already verifies, so its own exit is the only signal needed here.
+    & $engine -Files $Files -Description $Description
+}
 
 # The gpu feature compiles whisper against Vulkan. The SDK is only needed to
 # compile: at run time ggml loads vulkan-1.dll from the graphics driver and
@@ -492,12 +553,12 @@ $root = Split-Path -Parent $scriptDir
 # build, which has no local .pfx to point -CertificatePath at.
 $azureSigning = Test-AzureSigningConfigured
 
-# The sideload package is the one buyers install from the download page. It is
-# signed with a self-signed certificate and asks for a key, so the key must be
-# baked in or Unlock Pro cannot verify anything.
+# The sideload package is the one buyers install from the download page. It
+# asks for a token, so the licence key must be baked in or Unlock Pro cannot
+# verify anything.
 if ($Sideload) { $Msix = $true }
 if ($Sideload -and -not $CertificatePath -and -not $azureSigning) {
-    throw "-Sideload needs a signature: pass -Sign -CertificatePath, or configure Azure Trusted Signing. An unsigned MSIX cannot be installed, and this is the download-page package. Create a certificate with .\scripts\make-test-cert.ps1."
+    throw "-Sideload needs a signature: pass -Sign -CertificatePath with a real code-signing .pfx, or configure Azure Trusted Signing. An unsigned MSIX cannot be installed, and this is the download-page package. There is no self-signed test-certificate fallback: the hosted runner denies key-container creation (NTE_PERM)."
 }
 if ($LicencePubkey) { $env:MYWARE_SCRIBE_LICENCE_PUBKEY = $LicencePubkey }
 $licenceKey = $env:MYWARE_SCRIBE_LICENCE_PUBKEY
@@ -574,6 +635,13 @@ if ($useGpu) {
 Push-Location $root
 try {
     Remove-Item (Join-Path $root "build-windows.log") -Force -ErrorAction SilentlyContinue
+
+    # CI split: windows-build compiles and stages (-NoSign -NoZip); windows-sign
+    # runs this same file with -StageOnly to sign and package the restored stage
+    # without recompiling. Everything from the toolchain checks to the stage copy
+    # is the build half, so -StageOnly skips it wholesale and the signing/zip/MSIX
+    # tail below runs for both paths.
+    if (-not $StageOnly) {
 
     # A Ninja build trusts whichever cl.exe is first on PATH, and a Developer
     # PowerShell may have been opened for x86. Only re-enter the environment when
@@ -836,7 +904,41 @@ try {
         }
     }
 
-    if (-not $KeepQueue -and $env:APPDATA) {
+    } else {
+        # -StageOnly: the stage came from windows-build's artefacts. Recover the
+        # release version from gui/Cargo.toml (the package cargo metadata reads
+        # for a normal build) or from -Version, point at the existing stage, and
+        # let the tail below sign, zip and optionally pack it.
+        $outRoot = if ([System.IO.Path]::IsPathRooted($OutDir)) {
+            $OutDir
+        } else {
+            Join-Path $root $OutDir
+        }
+        $releaseVersion = if ($Version) {
+            $Version
+        } else {
+            $manifest = Get-Content -Path (Join-Path $root "gui\Cargo.toml") -Raw
+            if ($manifest -notmatch '(?m)^version = "([^"]+)"') {
+                throw "cannot read the version from gui\Cargo.toml"
+            }
+            $Matches[1]
+        }
+        $packingMsix = $Msix -or $Sign -or $Wack -or [bool]$CertificatePath
+        $artifactName = if ($packingMsix -and -not $Sideload) {
+            "myware-scribe-$releaseVersion-windows-x64-store"
+        } else {
+            "scribe-windows-x64"
+        }
+        if ($Unlocked) { $artifactName = "scribe-windows-x64-pro" }
+        $stage = Join-Path $outRoot "myware-scribe-$releaseVersion-windows-x64"
+        if (-not (Test-Path -LiteralPath $stage)) {
+            throw "No stage at $stage. Run without -StageOnly to build one, or restore the windows-build artefacts."
+        }
+        $binary = $null
+        Write-Step "Signing and packaging the existing stage at $stage"
+    }
+
+    if (-not $StageOnly -and -not $KeepQueue -and $env:APPDATA) {
         foreach ($queueFile in @(
             (Join-Path $env:APPDATA "myware-scribe\queue.json"),
             (Join-Path $env:APPDATA "transiel\queue.json")
@@ -853,7 +955,9 @@ try {
     # describe bytes that are no longer inside it. With the six variables unset
     # this branch never runs and the build is the unsigned local one as before;
     # the notice says so once, without making an unconfigured signer look wrong.
-    if ($azureSigning) {
+    if ($NoSign) {
+        Write-Step "Signing skipped (-NoSign); the staged executables are unsigned"
+    } elseif ($azureSigning) {
         Invoke-AzureSigning -Files @(
             (Join-Path $stage "myware-scribe.exe"),
             (Join-Path $stage "myware-summarize.exe")
@@ -959,7 +1063,7 @@ try {
 
     Write-Host ""
     Write-Host "Build complete" -ForegroundColor Green
-    Write-Host "  Binary: $binary"
+    if ($binary) { Write-Host "  Binary: $binary" }
     Write-Host "  Stage:  $stage"
     if (-not $NoZip) { Write-Host "  Zip:    $zip" }
     if ($msixPath) { Write-Host "  MSIX:   $msixPath" }

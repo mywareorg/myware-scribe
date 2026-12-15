@@ -32,7 +32,7 @@ param(
     # Package to install. Defaults to the newest .msix under dist that is not
     # already a -test copy.
     [string]$Msix,
-    # Signing certificate. make-test-cert.ps1 writes one here.
+    # Signing certificate (.pfx) and the matching .cer for the test install.
     [string]$PfxPath = "C:\keys\myware-test.pfx",
     # PFX password. Left empty, sign-msix.ps1 reads MYWARE_TEST_PFX_PASSWORD and
     # then its own default, so the password never has to be repeated here.
