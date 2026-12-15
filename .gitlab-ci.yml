@@ -61,7 +61,7 @@ include:
       stage_glob: dist/*-windows-x64
       scripts_ref: v1
 
-stages: [preflight, build, sign]
+stages: [preflight, build, sign, release]
 
 # Shared trigger paths for a binary rebuild. A commit that only touches
 # Markdown, docs/ or notes does not need either build. Tags ignore this list.
@@ -375,3 +375,27 @@ pages:
   artifacts:
     paths:
       - public
+
+# Tell the store to publish this tag. The store does all the deciding and the
+# uploading -- it picks the newest green build, renames to a publish name with
+# the version in it, hashes the bytes, rewrites download.astro and writes the
+# manifest. So this job carries no publishing credential at all: only the
+# ability to start one pipeline in one other project.
+#
+# strategy: depend is the feedback loop. If publishing fails, THIS pipeline goes
+# red as well, so a release that built but did not ship is visible at the source
+# instead of being discovered later by a buyer.
+#
+# Only on a tag. A branch or merge-request build is not a release and must not
+# reach the download host.
+release-store:
+  stage: release
+  rules:
+    - if: $CI_COMMIT_TAG
+  needs:
+    - job: windows-sign
+    - job: linux-build
+  trigger:
+    project: mywareorg/myware-store
+    branch: main
+    strategy: depend
