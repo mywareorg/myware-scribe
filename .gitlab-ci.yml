@@ -136,11 +136,20 @@ windows-build:
     # run were being spent on a directory cache: paths cannot reach. Forward
     # slashes are fine: Test-Path and Join-Path accept them on Windows.
     LIBCLANG_PATH: "$CI_PROJECT_DIR/llvm/bin"
+    # sccache: the compiler cache is content-addressed and lives in our own R2
+    # bucket, shared across runs and across both apps. Credentials come from
+    # CI/CD variables and are never printed; without them the build simply runs
+    # without the cache rather than failing.
+    SCCACHE_BUCKET: myware-build-cache
+    SCCACHE_ENDPOINT: "https://e998d83bae0f723432af756c20ed98bf.r2.cloudflarestorage.com"
+    SCCACHE_REGION: auto
+    SCCACHE_S3_KEY_PREFIX: "sccache/"
   cache:
     key: windows-target
     paths:
       - t
       - llvm
+      - tools
     policy: pull-push
   interruptible: true
   resource_group: windows-build
@@ -172,7 +181,43 @@ windows-build:
     # writes dist/myware-scribe-<version>-windows-x64. -NoSign leaves the
     # executables unsigned and -NoZip leaves packaging to windows-sign, because a
     # signing retry must not pay for a recompile.
-    - powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/build-windows.ps1 -NoSign -NoZip -TargetDir t
+    # Compiler cache (sccache) backed by our own R2 bucket. It content-hashes
+    # each compiler invocation and reuses the object file, so a cold target dir
+    # is still cheap and moving a path does not invalidate anything. Setup, build
+    # and stats live in ONE block on purpose: env vars set in one `script` entry
+    # and read in the next is an assumption about runner shell scoping, and this
+    # job is far too expensive to spend on that guess.
+    - |
+      $ErrorActionPreference = 'Stop'
+      $tools = Join-Path $env:CI_PROJECT_DIR 'tools'
+      $bin   = Join-Path $tools 'bin'
+      New-Item -ItemType Directory -Force -Path $bin | Out-Null
+      if (-not (Test-Path (Join-Path $bin 'sccache.exe'))) {
+        Write-Host 'sccache: installing 0.21.0 (cached under tools/ from now on)'
+        $v   = '0.21.0'
+        $zip = Join-Path $env:TEMP 'sccache.zip'
+        Invoke-WebRequest -UseBasicParsing -Uri "https://github.com/mozilla/sccache/releases/download/v$v/sccache-v$v-x86_64-pc-windows-msvc.zip" -OutFile $zip
+        $tmp = Join-Path $tools 'sccache-extract'
+        Expand-Archive -Path $zip -DestinationPath $tmp -Force
+        $exe = Get-ChildItem -Path $tmp -Recurse -Filter 'sccache.exe' | Select-Object -First 1
+        if (-not $exe) { throw 'sccache.exe was not in the release archive' }
+        Copy-Item $exe.FullName (Join-Path $bin 'sccache.exe') -Force
+        Remove-Item $tmp -Recurse -Force
+      }
+      $env:Path = "$bin;$env:Path"
+      # Only wrap the compiler when the cache can actually be reached. sccache
+      # with S3 configured and no credentials fails at startup, and a broken
+      # wrapper must never be the reason a release does not build.
+      if ($env:AWS_ACCESS_KEY_ID -and $env:AWS_SECRET_ACCESS_KEY) {
+        $env:RUSTC_WRAPPER = 'sccache'
+        $env:CMAKE_C_COMPILER_LAUNCHER = 'sccache'
+        $env:CMAKE_CXX_COMPILER_LAUNCHER = 'sccache'
+        Write-Host "sccache: $(sccache --version) -> $env:SCCACHE_BUCKET (prefix $env:SCCACHE_S3_KEY_PREFIX)"
+      } else {
+        Write-Host 'sccache: AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY are not set in CI/CD variables -- compiler cache OFF, building normally'
+      }
+      powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/build-windows.ps1 -NoSign -NoZip -TargetDir t
+      if (Get-Command sccache -ErrorAction SilentlyContinue) { Write-Host 'sccache stats:'; sccache --show-stats }
   artifacts:
     when: always
     expire_in: 1 week
