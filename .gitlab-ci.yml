@@ -66,14 +66,14 @@ variables:
 # `inputs.scripts_ref` on the same tag.
 include:
   - project: mywareorg/myware-ci
-    ref: v3
+    ref: v4
     file: /templates/windows-ci.yml
     inputs:
       app: myware-scribe
       stage_command: powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/build-windows.ps1 -StageOnly
       package_command: powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/package-msix.ps1 -SkipBuild
       stage_glob: dist/*-windows-x64
-      scripts_ref: v3
+      scripts_ref: v4
 
 stages: [preflight, build, sign, release]
 
