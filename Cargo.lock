@@ -2591,7 +2591,7 @@ dependencies = [
 
 [[package]]
 name = "myware-scribe-gui"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "cpal",
  "iced",
