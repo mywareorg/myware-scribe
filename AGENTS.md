@@ -24,3 +24,13 @@
 - A filtered `cargo test <filter>` is a false pass without `-p`: this workspace
   sets `default-members = ["gui"]`, so a bare run executes 0 tests and exits 0.
   Pass `-p myware-scribe-core` to reach the core tests.
+
+- **A green `package-msix.ps1` can still hand you an uninstallable MSIX.** With
+  no Azure Trusted Signing variables it falls back to `Write-Warn "UNSIGNED
+  MSIX: ..."` and exits 0. This repo already asserts the signature afterwards
+  (`throw "sign-azure.ps1 returned but $msix is not signed"`), so trust that
+  throw rather than the job colour. Before writing copy about how the package
+  installs, read the real signature off the bytes: `unzip -l <msix> | grep
+  AppxSignature.p7x`, and `Get-AuthenticodeSignature` for the subject and
+  chain. Whether it is self-signed or CA-issued decides what the download page
+  may promise.
