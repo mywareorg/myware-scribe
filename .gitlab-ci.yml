@@ -117,6 +117,25 @@ windows-build:
   # docker executor -- `image:` and `services:` do not work here.
   extends: .myware-ci-fetch
   tags: [saas-windows-medium-amd64]
+  # The build runs 65 minutes and dies with failure_reason=job_token_expired:
+  # the job outruns the ~1 hour job token and the trace channel is what dies
+  # (the v1.0.3 trace stops dead at `cargo test` with no token or 401 line in
+  # it). linux-build passed at 3056 s; windows-build died at 3911 s.
+  #
+  # The fix is duration, not auth. CARGO_TARGET_DIR moved from
+  # %USERPROFILE%\hb into the project so GitLab can cache it -- a cold ~50
+  # minute compile becomes a warm increment. The name is one character so the
+  # root stays short: <project>\t is 50 characters on the hosted runner.
+  #
+  # That path is safe here only because CI builds the CPU-only backend. The
+  # MAX_PATH guard in build-windows.ps1 is gated on $useGpu and protects
+  # ggml\src\ggml-vulkan\vulkan-shaders-gen-..., about 216 characters below
+  # the root. A local -Gpu build must keep passing -TargetDir C:\hb.
+  cache:
+    key: windows-target
+    paths:
+      - t
+    policy: pull-push
   interruptible: true
   resource_group: windows-build
   rules:
@@ -147,7 +166,7 @@ windows-build:
     # writes dist/myware-scribe-<version>-windows-x64. -NoSign leaves the
     # executables unsigned and -NoZip leaves packaging to windows-sign, because a
     # signing retry must not pay for a recompile.
-    - powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/build-windows.ps1 -NoSign -NoZip
+    - powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/build-windows.ps1 -NoSign -NoZip -TargetDir t
   artifacts:
     when: always
     expire_in: 1 week
