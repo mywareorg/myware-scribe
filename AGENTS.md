@@ -2,16 +2,12 @@
 
 ## Branches
 
-- Work on `main`. `dev` is retired.
+- Work on `main`. Push directly and say what changed.
 - **No merge requests.** The owner's words, verbatim: "why are we having Merge
   requests? don't have merge requests we own the damn thing". One developer owns
-  this repository outright; an MR is a review nobody performs. Push to `main`
-  directly and say what changed.
-- A tag marks what is releasable, not a branch -- the same agreement
-  myware-voice's AGENTS.md carries.
-- This replaces an earlier rule ("do the work on `dev`", "ask before merging").
-  It was followed once and produced merge request !2, which was closed without
-  being merged. Recorded so the old rule is not reinstated from memory.
+  this repository outright; an MR is a review nobody performs.
+- A tag marks what is releasable, not a branch.
+- Branching workflows beyond `main` are the owner's to institute if and when they want one. The owner's words, verbatim: "get rid of the dev before main rule. I will institute it manually as needed. again. purge it". Nothing in this file may reintroduce one.
 
 ## Commits
 
