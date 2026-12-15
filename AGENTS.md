@@ -2,12 +2,16 @@
 
 ## Branches
 
-- Do the work on `dev`. `main` should only ever hold a state worth building
-  from or releasing.
-- One exception: rapid-fire debugging on Windows, where a build or test needs
-  the branch to be pushed and pulled back and forth. Work on `main` there.
-- Ask before merging `dev` into `main`. Merge at milestones and feature
-  endpoints, not per commit, and say what the milestone was.
+- Work on `main`. `dev` is retired.
+- **No merge requests.** The owner's words, verbatim: "why are we having Merge
+  requests? don't have merge requests we own the damn thing". One developer owns
+  this repository outright; an MR is a review nobody performs. Push to `main`
+  directly and say what changed.
+- A tag marks what is releasable, not a branch -- the same agreement
+  myware-voice's AGENTS.md carries.
+- This replaces an earlier rule ("do the work on `dev`", "ask before merging").
+  It was followed once and produced merge request !2, which was closed without
+  being merged. Recorded so the old rule is not reinstated from memory.
 
 ## Commits
 
