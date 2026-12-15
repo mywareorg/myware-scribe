@@ -275,13 +275,23 @@ $azureSigningVariables = @(
 )
 
 function Get-MissingAzureSigningVariable {
-    return @($azureSigningVariables | Where-Object {
+    # The leading comma is load-bearing. PowerShell unrolls a collection written
+    # to the output stream, so `return @(...)` reaches the caller as $null
+    # whenever the pipeline yields NOTHING -- and "nothing is missing" is exactly
+    # that case. The caller then evaluates $null.Count, which Set-StrictMode
+    # rejects with "The property 'Count' cannot be found on this object". That
+    # is why this threw precisely when all six variables were set and the build
+    # was correctly configured. The unary comma wraps the array so the pipeline
+    # unwraps one level and hands back the array itself, empty or not.
+    return , @($azureSigningVariables | Where-Object {
             [string]::IsNullOrEmpty([Environment]::GetEnvironmentVariable($_, "Process"))
         })
 }
 
 function Test-AzureSigningConfigured {
-    return ((Get-MissingAzureSigningVariable).Count -eq 0)
+    # Re-wrapped here as well as at the source. Both halves are one line and the
+    # failure this guards is silent until a release is already half built.
+    return ((@(Get-MissingAzureSigningVariable)).Count -eq 0)
 }
 
 function Write-AzureSigningFallbackNotice {
