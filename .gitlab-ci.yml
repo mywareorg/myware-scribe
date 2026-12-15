@@ -123,6 +123,11 @@ windows-build:
     - powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/ci-windows-bootstrap.ps1
     - powershell -NoProfile -ExecutionPolicy Bypass -File ./scripts/ci-windows-deps.ps1
     - '$env:Path = "$env:USERPROFILE\.cargo\bin;$env:Path"'
+    # The gate linux-build runs first. rustfmt is a component and the bootstrap
+    # installs the minimal profile without it. windows-build used to skip this
+    # check entirely, which is how formatting drift reached a tag unnoticed.
+    - rustup component add rustfmt
+    - cargo fmt --all --check
     # One script, shared with a local release build: it runs the tests (unless
     # -SkipTests), builds both executables, verifies the baked licence key, and
     # writes dist/myware-scribe-<version>-windows-x64. -NoSign leaves the
