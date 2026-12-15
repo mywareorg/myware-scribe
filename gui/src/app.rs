@@ -2211,7 +2211,12 @@ impl App {
     /// Iced's entry point: build the app and ask the Store whether Pro is owned.
     /// The check runs off the UI thread; there is nothing to wait for.
     pub fn boot() -> (Self, Task<Message>) {
-        let app = Self::new();
+        let mut app = Self::new();
+        // First launch, or any launch whose model files are absent: fetch them
+        // now, with no press required. The status line and the model card
+        // report progress; a failure leaves both the retry action and the CLI
+        // path in place, and the next launch resumes from any `.part` file.
+        app.auto_download_models();
         (
             app,
             Task::perform(
@@ -4726,6 +4731,27 @@ impl App {
         if self.models_ready() {
             self.model_error = None;
         }
+    }
+
+    /// The models a launch has to fetch right now: every file the selected
+    /// preset needs, or nothing when they are all present or a fetch is
+    /// already running. Split out so the launch decision is testable without
+    /// touching the network.
+    fn startup_download_ids(&self) -> Vec<&'static str> {
+        if self.model_download.is_some() || self.models_ready() {
+            return Vec::new();
+        }
+        download::required_for(self.preset.arg(), self.pipelines_diarize())
+    }
+
+    /// Start the model download on launch. This is the whole first-run
+    /// install path: the user never presses anything to get the models.
+    fn auto_download_models(&mut self) {
+        let ids = self.startup_download_ids();
+        if ids.is_empty() {
+            return;
+        }
+        self.start_model_download_for(ids);
     }
 
     /// Start the one-time model download on a background thread. Progress is
@@ -10635,6 +10661,22 @@ impl App {
             remaining,
             fraction,
         })
+    }
+
+    /// The launch download's status-line label and fraction (absent until the
+    /// server's total is known). The bar and the label read the same state, so
+    /// they cannot disagree.
+    fn model_download_status(&self) -> Option<(String, Option<f32>)> {
+        let state = self.model_download.as_ref()?;
+        let fraction = state
+            .total
+            .filter(|total| *total > 0)
+            .map(|total| (state.done as f32 / total as f32).clamp(0.0, 1.0));
+        let label = match fraction {
+            Some(fraction) => format!("Downloading models -- {:.0}%", fraction * 100.0),
+            None => format!("Downloading models -- {}", format_bytes(state.done)),
+        };
+        Some((label, fraction))
     }
 
     /// The model download's label and fraction while preparing. No download
@@ -19268,7 +19310,17 @@ impl App {
         let scheme = self.scheme();
         let running = matches!(self.status, Status::Running);
         let has_queue = !self.queue.is_empty();
-        let global_progress = self.overall_shown;
+        // A launch download owns the bar and the status label while no run
+        // does: it starts before there is anything to transcribe.
+        let download_status = self.model_download_status();
+        let global_progress = if running {
+            self.overall_shown
+        } else {
+            download_status
+                .as_ref()
+                .and_then(|(_, fraction)| *fraction)
+                .unwrap_or(self.overall_shown)
+        };
         // The recording workflow owns the right pane until the session ends.
         let record_takeover = self.record_takeover();
         let failure_item = self.failed_recording_item();
@@ -19303,7 +19355,13 @@ impl App {
 
         // The file name leads the status, including while "Decoding" animates.
         // A fixed five-dot block keeps the left side stationary.
-        let label_el: Element<Message> = if let Some(raw) = decoding_label(&self.stage, &label) {
+        let download_label = download_status
+            .as_ref()
+            .filter(|_| !running)
+            .map(|(label, _)| label.clone());
+        let label_el: Element<Message> = if let Some(download_label) = download_label {
+            text(download_label).into()
+        } else if let Some(raw) = decoding_label(&self.stage, &label) {
             text(raw).into()
         } else if self.stage.eq_ignore_ascii_case("Decoding") {
             let active = 1 + (self.activity_frame / 5) % 5;
@@ -19471,14 +19529,26 @@ impl App {
             player_box.into()
         };
 
+        // On a first run the middle can hold nothing but the download status:
+        // no queue, no transcript and nothing selected means an empty player
+        // card would be chrome for a file that does not exist yet.
+        let download_only = download_status.is_some()
+            && !running
+            && !self.completion_pending
+            && !has_queue
+            && self.selected_view.is_none()
+            && self.lines.is_empty()
+            && self.transcript.is_empty();
         let mut middle = column![].spacing(8).width(Length::Fill);
-        if running || self.completion_pending {
+        if running || self.completion_pending || download_status.is_some() {
             // The same readout for every run: a recording's transcription is
             // still a transcription, and the player behind it is only washed
             // out, not the status.
             middle = middle.push(status_box);
         }
-        middle = middle.push(player_box);
+        if !download_only {
+            middle = middle.push(player_box);
+        }
 
         // Fixed slots, fixed indices: the header appears and disappears with
         // the run, and anything that changes the scrollable's child index
@@ -19541,7 +19611,11 @@ impl App {
         // gaps between islands are slot padding, so the child indices never change.
         let has_live = !self.lines.is_empty() || !self.transcript.is_empty();
         let show_middle = !takeover
-            && (has_queue || self.selected_view.is_some() || running || has_live);
+            && (has_queue
+                || self.selected_view.is_some()
+                || running
+                || has_live
+                || download_status.is_some());
         let mut top_slot_col = column![].spacing(ISLAND_GAP).width(Length::Fill);
         let mut has_top = false;
         if !takeover {
@@ -30260,6 +30334,43 @@ mod tests {
         let state = app.model_download.as_ref().unwrap();
         assert_eq!(state.done, 5);
         assert_eq!(state.total, Some(10));
+        let _ = app.view();
+
+        if let Some(old) = old_models {
+            std::env::set_var("MYWARE_SCRIBE_MODELS_DIR", old);
+        } else {
+            std::env::remove_var("MYWARE_SCRIBE_MODELS_DIR");
+        }
+        let _ = std::fs::remove_dir_all(&models);
+    }
+
+    #[test]
+    fn a_launch_without_models_plans_the_preset_download() {
+        let _guard = env_lock();
+        let _config = ConfigEnv::new("model-autofetch-config");
+        let models = temp_dir("model-autofetch-empty");
+        let old_models = std::env::var("MYWARE_SCRIBE_MODELS_DIR").ok();
+        std::env::set_var("MYWARE_SCRIBE_MODELS_DIR", &models);
+
+        let mut app = pro_app();
+        assert!(!app.models_ready());
+        // The launch fetches exactly what the selected preset needs.
+        assert_eq!(
+            app.startup_download_ids(),
+            download::required_for(app.preset.arg(), app.pipelines_diarize())
+        );
+
+        app.model_download = Some(ModelDownload {
+            label: "starting".to_string(),
+            done: 42,
+            total: Some(100),
+        });
+        // An in-flight fetch is left alone rather than restarted.
+        assert!(app.startup_download_ids().is_empty());
+        let (label, fraction) = app.model_download_status().unwrap();
+        assert_eq!(label, "Downloading models -- 42%");
+        assert!((fraction.unwrap() - 0.42).abs() < 1e-6);
+        // The status surface renders while the download owns the middle.
         let _ = app.view();
 
         if let Some(old) = old_models {

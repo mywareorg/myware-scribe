@@ -172,11 +172,13 @@ Download everything at once:
 myware-scribe --cli models download --verify
 ```
 
-If models are missing on first launch, the GUI shows a **Download models** card
-and fetches the same files in the background with progress. Downloads resume
-from a `.part` file, verify SHA-256 checksums, and can be cancelled from the
-card. Readiness is checked against the selected preset, so a preset never needs
-a model it does not use.
+If models are absent at launch, the GUI starts fetching them immediately, with
+no button press, and reports progress in its status bar and in a model card.
+Downloads resume from a `.part` file, verify SHA-256 checksums, and can be
+cancelled from the card. A failed attempt names the error and keeps **Retry
+download** as a secondary action; the next launch resumes on its own. Readiness
+is checked against the selected preset, so a preset never needs a model it does
+not use.
 
 Every preset uses a multilingual model:
 

@@ -16,8 +16,8 @@
     - Rust stable MSVC (cargo, rustc, and link.exe from the VS toolchain):
       rustup-init, stable, minimal profile.
     - Visual Studio 2022 Build Tools, "Desktop development with C++": cl.exe,
-      link.exe, the Windows SDK, and — from the workload's recommended
-      components — the CMake and Ninja that whisper-rs-sys configures
+      link.exe, the Windows SDK, and -- from the workload's recommended
+      components -- the CMake and Ninja that whisper-rs-sys configures
       whisper.cpp/ggml with.
     - LLVM/libclang: llama-cpp-sys-2 always runs bindgen and has no bundled
       fallback, so this is required, not optional. whisper-rs-sys also uses
@@ -99,7 +99,7 @@ if (-not (Find-VisualStudio)) {
     Say "MSVC not found; installing the VS Build Tools C++ workload (multi-GB, slow on 2 vCPU)"
     $boot = Join-Path $env:TEMP 'vs_buildtools.exe'
     Invoke-WebRequest -UseBasicParsing -Uri 'https://aka.ms/vs/17/release/vs_buildtools.exe' -OutFile $boot
-    # 3010 is "success, reboot required" — the compiler works without the reboot.
+    # 3010 is "success, reboot required" -- the compiler works without the reboot.
     # --includeRecommended is what installs the CMake and Ninja components that
     # whisper.cpp/ggml are configured with, beside the compiler and SDK.
     & $boot --quiet --wait --norestart --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended | Out-Host
