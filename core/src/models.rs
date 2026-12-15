@@ -23,7 +23,7 @@ pub const MANIFEST_JSON: &str = include_str!("../../models.lock.json");
 
 /// Primary mirror for every model: the public GitLab package registry. All
 /// pinned upstream URLs in the manifest are fallbacks.
-pub const MIRROR_BASE: &str = "https://gitlab.com/api/v4/projects/90360109/packages/generic/myware-models/1.0.0";
+pub const MIRROR_BASE: &str = "https://gitlab.com/api/v4/projects/90361083/packages/generic/myware-models/1.0.0";
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct ModelSpec {
