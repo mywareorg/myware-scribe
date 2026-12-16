@@ -453,4 +453,3 @@ release-store:
     forward:
       yaml_variables: false
       pipeline_variables: false
-      dotenv_variables: false
