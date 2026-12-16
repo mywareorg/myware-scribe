@@ -758,14 +758,31 @@ try {
 
     if (-not $SkipTests) {
         Write-Step "Running tests (release)"
-        Invoke-Native cargo (@("test", "--workspace", "--release") + $featureArgs)
+        # debug-assertions=true for the TESTS ONLY. core/src/license.rs decides
+        # how strictly to verify a licence with
+        #   TRUST_CACHED_RECORD = cfg!(debug_assertions) || cfg!(test)
+        # and that constant is evaluated inside myware-scribe-core, where
+        # cfg!(test) is FALSE when core is built as a dependency of the gui test
+        # binary. So the switch collapses to debug_assertions alone, and in this
+        # release profile pro_app() cannot construct a Pro app: the strict
+        # resolver demands a corroborated store receipt (GetCurrentPackageFullName
+        # succeeds), which a plain test process has never got -- so every
+        # Pro-gated feature returns early and 61 UI tests fail at their self.can()
+        # gate. Measured: 233 passed / 61 failed without this flag, 294 / 0 with.
+        #
+        # It is deliberately NOT applied to the build below. cargo keys the unit
+        # fingerprint on these profile settings, so this line and the next compile
+        # the dependency tree twice -- that is the price, roughly 30 minutes on the
+        # hosted runner's 2 vCPU -- but it is what keeps debug-assertions (and
+        # therefore lenient licence verification) OUT of the shipped binary.
+        Invoke-Native cargo (@("test", "--workspace", "--release", "--config", "profile.release.debug-assertions=true") + $featureArgs)
     }
 
     if ($Diagnose) {
         Write-Step "Building with verbose output (diagnose)"
         $log = Join-Path $root "build-windows.log"
         try {
-            Invoke-Native cargo (@("build", "--workspace", "--release", "--locked", "-vv") + $featureArgs)
+            Invoke-Native cargo (@("build", "--workspace", "--release", "--locked", "--config", "profile.release.debug-assertions=false", "-vv") + $featureArgs)
         } catch {
             Select-String -Path $log -Pattern 'LNK2005|LNK2019|LNK1169|LNK2038|LNK1104' -ErrorAction SilentlyContinue |
                 ForEach-Object { Write-Host $_.Line -ForegroundColor Yellow }
@@ -773,7 +790,11 @@ try {
         }
     } else {
         Write-Step "Building release binary"
-        Invoke-Native cargo (@("build", "--workspace", "--release", "--locked") + $featureArgs)
+        # debug-assertions=false, spelled out on purpose: the test line above
+        # flips it on, and the shipped binary must not carry that. If this is ever
+        # removed and the two share a profile, a release build could verify
+        # licences leniently -- TRUST_CACHED_RECORD would be true in production.
+        Invoke-Native cargo (@("build", "--workspace", "--release", "--locked", "--config", "profile.release.debug-assertions=false") + $featureArgs)
     }
 
     $metadata = Get-CargoMetadata
