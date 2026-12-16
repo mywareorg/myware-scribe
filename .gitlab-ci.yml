@@ -439,3 +439,18 @@ release-store:
     project: mywareorg/myware-store
     branch: main
     strategy: depend
+    # Forward NOTHING. `trigger:project:` passes the parent's top-level
+    # variables by default, and setting variables on a downstream pipeline is
+    # exactly what GitLab refuses with "insufficient permissions to set pipeline
+    # variables" -- the job token may create the pipeline but not populate it.
+    #
+    # Nothing needs forwarding: myware-store's release-latest is pull-based and
+    # finds the newest green build itself ("no app repository has to push or
+    # trigger anything, which is why no app holds a publishing credential").
+    #
+    # This also stops a secret travelling: myware-voice forwards
+    # MODELS_UPLOAD_TOKEN under the default, into a pipeline that never reads it.
+    forward:
+      yaml_variables: false
+      pipeline_variables: false
+      dotenv_variables: false
